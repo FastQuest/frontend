@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { RouterLink, useRoute, useRouter } from "vue-router";
+import { RouterLink, useRoute } from "vue-router";
 import { useAuthStore } from "@/stores/authStore";
 import type {
   ClassroomActivity,
@@ -18,8 +18,16 @@ import {
   type Submission,
 } from "@/repositories/submissionRepository";
 
+type ClassroomPanelTab = "Atividades" | "Participantes" | "Resultados";
+
+interface ClassroomMember {
+  userId: number;
+  name: string;
+  email?: string;
+  role: "Participante" | "Colaborador";
+}
+
 const route = useRoute();
-const router = useRouter();
 const authStore = useAuthStore();
 const classroom = ref<Classroom | null>(null);
 const participants = ref<ClassroomParticipant[]>([]);
@@ -33,6 +41,9 @@ const submissionsPagination = ref<Pagination>({
   per_page: 10,
   total: 0,
 });
+const activitySubmissionCounts = ref<Record<number, number>>({});
+const activeTab = ref<ClassroomPanelTab>("Atividades");
+const isActivityFormOpen = ref(false);
 const participantId = ref("");
 const collaboratorId = ref("");
 const invitationUserId = ref("");
@@ -42,6 +53,7 @@ const error = ref("");
 const participantNotice = ref("");
 const activityError = ref("");
 const submissionsError = ref("");
+const submissionStatsError = ref("");
 const success = ref("");
 const activityTitle = ref("");
 const questionSetId = ref("");
@@ -56,6 +68,63 @@ const isAdmin = computed(
 );
 const canManage = computed(() => isOwner.value || hasManagementAccess.value);
 const canManageCollaborators = computed(() => isOwner.value || isAdmin.value);
+const roleLabel = computed(() =>
+  isOwner.value
+    ? "Criador"
+    : isAdmin.value
+      ? "Admin"
+      : hasManagementAccess.value
+        ? "Colaborador"
+        : "Participante",
+);
+const members = computed<ClassroomMember[]>(() => [
+  ...participants.value.map((participant) => ({
+    userId: participant.user_id,
+    name: participant.name ?? `Usuário #${participant.user_id}`,
+    email: participant.email,
+    role: "Participante" as const,
+  })),
+  ...collaborators.value.map((collaborator) => ({
+    userId: collaborator.user_id,
+    name: collaborator.name ?? `Usuário #${collaborator.user_id}`,
+    email: collaborator.email,
+    role: "Colaborador" as const,
+  })),
+]);
+const expectedSubmissionCount = computed(
+  () => participants.value.length * activities.value.length,
+);
+const submittedSubmissionCount = computed(() =>
+  Object.values(activitySubmissionCounts.value).reduce((total, count) => total + count, 0),
+);
+const submissionStatsAvailable = computed(
+  () =>
+    canManage.value &&
+    activities.value.every(
+      (activity) => activitySubmissionCounts.value[activity.id] !== undefined,
+    ),
+);
+const completionRate = computed(() =>
+  expectedSubmissionCount.value > 0
+    ? Math.min(
+        100,
+        Math.round((submittedSubmissionCount.value / expectedSubmissionCount.value) * 100),
+      )
+    : 0,
+);
+const pendingActiveSubmissions = computed(() =>
+  activities.value
+    .filter((activity) => activity.status === "active")
+    .reduce(
+      (total, activity) =>
+        total +
+        Math.max(
+          0,
+          participants.value.length - (activitySubmissionCounts.value[activity.id] ?? 0),
+        ),
+      0,
+    ),
+);
 
 async function loadClassroom() {
   isLoading.value = true;
@@ -86,16 +155,25 @@ async function loadClassroom() {
       error.value = participantsResult.error;
     }
   }
+  if (
+    collaboratorsResult.error &&
+    collaboratorsResult.status !== 403 &&
+    !error.value
+  ) {
+    error.value = collaboratorsResult.error;
+  }
   participants.value = participantsResult.data ?? [];
   collaborators.value = collaboratorsResult.data ?? [];
   hasManagementAccess.value = Boolean(collaboratorsResult.data);
   activities.value = activitiesResult.data ?? [];
+  activeTab.value = "Atividades";
   activityError.value = activitiesResult.error ?? "";
   if (canManage.value) {
     const listsResult = await questionSetRepository.getLists({ page: 1, perPage: 100 });
     if (listsResult.error) activityError.value = listsResult.error;
     else questionSets.value = listsResult.data?.items ?? [];
-    await loadSubmissions();
+    resultActivityId.value = "";
+    await Promise.all([loadSubmissions(), loadActivitySubmissionCounts()]);
   }
   isLoading.value = false;
 }
@@ -103,6 +181,7 @@ async function loadClassroom() {
 async function loadSubmissions(page = submissionsPagination.value.current_page) {
   if (!canManage.value) return;
   submissionsError.value = "";
+  submissions.value = [];
   const result = await submissionRepository.getClassroomSubmissions(
     Number(route.params.id),
     {
@@ -118,6 +197,29 @@ async function loadSubmissions(page = submissionsPagination.value.current_page) 
   submissions.value = result.data?.data ?? [];
   submissionsPagination.value =
     result.data?.pagination ?? submissionsPagination.value;
+}
+
+async function loadActivitySubmissionCounts() {
+  submissionStatsError.value = "";
+  const counts: Record<number, number> = {};
+  const results = await Promise.all(
+    activities.value.map((activity) =>
+      submissionRepository.getClassroomSubmissions(Number(route.params.id), {
+        activityId: activity.id,
+        page: 1,
+        perPage: 1,
+      }),
+    ),
+  );
+  results.forEach((result, index) => {
+    const activity = activities.value[index];
+    if (activity && result.data) {
+      counts[activity.id] = result.data.pagination.total;
+    } else if (result.error && !submissionStatsError.value) {
+      submissionStatsError.value = result.error;
+    }
+  });
+  activitySubmissionCounts.value = counts;
 }
 
 async function filterSubmissions() {
@@ -145,7 +247,10 @@ async function addParticipant() {
     success.value = "Participante adicionado.";
     const result = await classroomRepository.getParticipants(Number(route.params.id));
     if (result.error) error.value = result.error;
-    else participants.value = result.data ?? [];
+    else {
+      participants.value = result.data ?? [];
+      await loadActivitySubmissionCounts();
+    }
   }
   isSaving.value = false;
 }
@@ -234,10 +339,6 @@ async function revokeInvitation() {
   isSaving.value = false;
 }
 
-function openInvitationAcceptance() {
-  router.push("/classroom-invitations/accept");
-}
-
 async function toggleStatus() {
   if (!classroom.value || isSaving.value) return;
   isSaving.value = true;
@@ -274,6 +375,8 @@ async function createActivity() {
     activities.value.unshift(result.data);
     activityTitle.value = "";
     questionSetId.value = "";
+    isActivityFormOpen.value = false;
+    await Promise.all([loadActivitySubmissionCounts(), loadSubmissions()]);
   }
   isSaving.value = false;
 }
@@ -296,227 +399,362 @@ async function toggleActivityStatus(activity: ClassroomActivity) {
   isSaving.value = false;
 }
 
+function getActivitySubmissionCount(activity: ClassroomActivity): number | null {
+  return activitySubmissionCounts.value[activity.id] ?? null;
+}
+
+function getActivityPendingCount(activity: ClassroomActivity): number | null {
+  const submittedCount = getActivitySubmissionCount(activity);
+  if (submittedCount === null) return null;
+  return Math.max(0, participants.value.length - submittedCount);
+}
+
+function getActivityCompletionPercent(activity: ClassroomActivity): number {
+  const submittedCount = getActivitySubmissionCount(activity);
+  if (submittedCount === null || participants.value.length === 0) return 0;
+  return Math.min(100, Math.round((submittedCount / participants.value.length) * 100));
+}
+
+function openInviteTab() {
+  activeTab.value = "Participantes";
+}
+
+function openActivityForm() {
+  activeTab.value = "Atividades";
+  isActivityFormOpen.value = true;
+}
+
 onMounted(loadClassroom);
 watch(() => route.params.id, loadClassroom);
 </script>
 
 <template>
-  <main class="page-gutter min-h-screen py-12 text-black">
+  <main class="page-gutter min-h-screen bg-white py-12 text-black">
     <RouterLink class="mb-6 inline-block text-[#1D3F69] underline" to="/classrooms">
       Voltar às turmas
     </RouterLink>
     <p v-if="isLoading" role="status">Carregando turma...</p>
     <template v-else-if="classroom">
-      <header class="mb-8 flex flex-wrap items-center justify-between gap-4">
+      <header class="mb-7 flex flex-wrap items-end justify-between gap-5">
         <div>
-          <h1 class="text-3xl font-semibold">{{ classroom.name }}</h1>
-          <p class="mt-2 text-gray-600">
-            {{ classroom.status === "active" ? "Ativa" : "Arquivada" }} · Turma #{{ classroom.id }}
+          <p class="mb-2 text-sm text-gray-500">
+            Turma privada · você é {{ roleLabel.toLowerCase() }}
           </p>
+          <h1 class="text-3xl font-semibold text-[#142744] md:text-4xl">{{ classroom.name }}</h1>
         </div>
-        <button
-          v-if="canManage"
-          class="rounded-lg border border-[#1D3F69] px-4 py-2 text-[#1D3F69] disabled:opacity-60"
-          :disabled="isSaving"
-          type="button"
-          @click="toggleStatus"
-        >
-          {{ classroom.status === "active" ? "Arquivar turma" : "Reativar turma" }}
-        </button>
+        <div v-if="canManage" class="flex flex-wrap gap-2">
+          <button
+            class="inline-flex items-center gap-2 rounded-lg border border-[#1D3F69] px-4 py-2.5 text-sm font-medium text-[#1D3F69] transition hover:bg-blue-50 disabled:opacity-60"
+            type="button"
+            @click="openInviteTab"
+          >
+            <svg aria-hidden="true" class="h-4 w-4" fill="none" viewBox="0 0 20 20">
+              <path d="M10 4v12M4 10h12m-1 6v-1a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v1m5-8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" />
+            </svg>
+            Convidar
+          </button>
+          <button
+            class="inline-flex items-center gap-2 rounded-lg bg-[#1D3F69] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#173456] disabled:opacity-60"
+            type="button"
+            @click="openActivityForm"
+          >
+            <svg aria-hidden="true" class="h-4 w-4" fill="none" viewBox="0 0 20 20">
+              <path d="M10 4v12M4 10h12" stroke="currentColor" stroke-linecap="round" stroke-width="1.8" />
+            </svg>
+            Atribuir lista
+          </button>
+        </div>
       </header>
 
       <p v-if="error" class="mb-4 text-red-700" role="alert">{{ error }}</p>
       <p v-if="success" class="mb-4 text-green-700" role="status">{{ success }}</p>
 
-      <section v-if="canManage" class="mb-8 rounded-xl bg-white p-5 shadow-sm">
-        <h2 class="mb-4 text-xl font-medium">Adicionar participante</h2>
-        <form class="flex max-w-xl flex-wrap gap-3" @submit.prevent="addParticipant">
-          <label class="sr-only" for="participant-id">ID do usuário</label>
-          <input
-            id="participant-id"
-            v-model="participantId"
-            class="min-w-48 flex-1 rounded-lg border border-gray-300 px-4 py-3"
-            min="1"
-            placeholder="ID do usuário"
-            required
-            type="number"
-          />
-          <button
-            class="rounded-lg bg-[#1D3F69] px-5 py-3 text-white disabled:opacity-60"
-            :disabled="isSaving"
-            type="submit"
-          >
-            Adicionar
-          </button>
-        </form>
-      </section>
-
-      <section v-if="canManage" class="mb-8 rounded-xl bg-white p-5 shadow-sm">
-        <h2 class="mb-4 text-xl font-medium">Convidar participante</h2>
-        <form class="flex max-w-xl flex-wrap gap-3" @submit.prevent="createInvitation">
-          <label class="sr-only" for="invitation-user-id">ID do usuário</label>
-          <input
-            id="invitation-user-id"
-            v-model="invitationUserId"
-            class="min-w-48 flex-1 rounded-lg border border-gray-300 px-4 py-3"
-            min="1"
-            placeholder="ID do usuário"
-            required
-            type="number"
-          />
-          <button
-            class="rounded-lg bg-[#1D3F69] px-5 py-3 text-white disabled:opacity-60"
-            :disabled="isSaving"
-            type="submit"
-          >
-            Criar convite
-          </button>
-        </form>
-        <div v-if="invitationId" class="mt-4 flex flex-wrap items-center gap-3">
-          <p>Compartilhe o ID do convite: <strong>{{ invitationId }}</strong></p>
-          <button
-            class="text-red-700 underline disabled:opacity-60"
-            :disabled="isSaving"
-            type="button"
-            @click="revokeInvitation"
-          >
-            Revogar
-          </button>
-        </div>
-        <p class="mt-3 text-sm text-gray-600">
-          O backend não lista convites recebidos nem envia notificações. Compartilhe o ID com o convidado.
-        </p>
-      </section>
-
-      <section v-if="canManage" class="mb-8 rounded-xl bg-white p-5 shadow-sm">
-        <h2 class="mb-4 text-xl font-medium">Colaboradores</h2>
-        <form
-          v-if="canManageCollaborators"
-          class="mb-4 flex max-w-xl flex-wrap gap-3"
-          @submit.prevent="addCollaborator"
+      <nav class="mb-6 flex gap-1 overflow-x-auto border-b border-gray-200" aria-label="Seções da turma">
+        <button
+          v-for="tab in (canManage ? ['Atividades', 'Participantes', 'Resultados'] : ['Atividades'])"
+          :key="tab"
+          class="-mb-px whitespace-nowrap border-b-2 px-4 py-3 text-sm font-medium transition"
+          :class="activeTab === tab ? 'border-[#1D3F69] text-[#142744]' : 'border-transparent text-gray-500 hover:text-[#142744]'"
+          type="button"
+          @click="activeTab = tab as ClassroomPanelTab"
         >
-          <label class="sr-only" for="collaborator-id">ID do usuário</label>
-          <input
-            id="collaborator-id"
-            v-model="collaboratorId"
-            class="min-w-48 flex-1 rounded-lg border border-gray-300 px-4 py-3"
-            min="1"
-            placeholder="ID do usuário"
-            required
-            type="number"
-          />
-          <button
-            class="rounded-lg bg-[#1D3F69] px-5 py-3 text-white disabled:opacity-60"
-            :disabled="isSaving"
-            type="submit"
-          >
-            Adicionar colaborador
-          </button>
-        </form>
-        <p v-if="collaborators.length === 0" class="text-gray-600">
-          Nenhum colaborador ativo.
-        </p>
-        <ul v-else class="divide-y divide-gray-200">
-          <li
-            v-for="collaborator in collaborators"
-            :key="collaborator.id ?? collaborator.user_id"
-            class="flex items-center justify-between gap-3 py-3"
-          >
-            <span>{{ collaborator.name ?? `Usuário #${collaborator.user_id}` }}</span>
-            <button
+          {{ tab }}
+        </button>
+      </nav>
+
+      <RouterLink
+        v-if="!canManage"
+        class="mb-6 inline-block text-sm text-[#1D3F69] underline"
+        to="/classroom-invitations/accept"
+      >
+        Aceitar convite por ID
+      </RouterLink>
+
+      <div v-if="activeTab === 'Participantes' && canManage" class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <section class="overflow-hidden rounded-xl border border-gray-200 bg-white">
+          <div class="border-b border-gray-200 px-5 py-4">
+            <h2 class="font-medium text-[#142744]">Pessoas na turma</h2>
+            <p class="mt-1 text-sm text-gray-500">{{ members.length }} pessoa(s)</p>
+          </div>
+          <p v-if="participantNotice" class="p-5 text-sm text-gray-600">{{ participantNotice }}</p>
+          <p v-else-if="members.length === 0" class="p-5 text-sm text-gray-600">
+            Ainda não há participantes ou colaboradores listados.
+          </p>
+          <div v-else class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+              <thead class="border-b bg-gray-50 text-xs uppercase tracking-wide text-gray-500">
+                <tr>
+                  <th class="px-5 py-3 font-medium">Pessoa</th>
+                  <th class="px-3 py-3 font-medium">Papel</th>
+                  <th class="px-5 py-3 text-right font-medium">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="member in members"
+                  :key="`${member.role}-${member.userId}`"
+                  class="border-b last:border-0"
+                >
+                  <td class="px-5 py-3">
+                    <p class="font-medium text-[#142744]">{{ member.name }}</p>
+                    <p v-if="member.email" class="text-xs text-gray-500">{{ member.email }}</p>
+                  </td>
+                  <td class="px-3 py-3">
+                    <span
+                      class="rounded-full px-2.5 py-1 text-xs font-medium"
+                      :class="member.role === 'Colaborador' ? 'bg-[#FFD5C2] text-[#9F351B]' : 'bg-gray-100 text-[#52657D]'"
+                    >
+                      {{ member.role }}
+                    </span>
+                  </td>
+                  <td class="px-5 py-3 text-right text-gray-500">Ativo</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <aside class="space-y-4">
+          <section class="rounded-xl border border-gray-200 bg-white p-5">
+            <h2 class="text-lg font-medium text-[#142744]">Convite individual</h2>
+            <p class="mt-1 text-sm text-gray-500">
+              Convite válido por sete dias. O backend aceita convites pelo ID.
+            </p>
+            <form class="mt-4 flex flex-col gap-3" @submit.prevent="createInvitation">
+              <label class="text-sm font-medium" for="invitation-user-id">ID do usuário</label>
+              <input
+                id="invitation-user-id"
+                v-model="invitationUserId"
+                class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-[#1D3F69]"
+                min="1"
+                placeholder="Ex.: 42"
+                required
+                type="number"
+              />
+              <button
+                class="rounded-lg bg-[#1D3F69] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#173456] disabled:opacity-60"
+                :disabled="isSaving"
+                type="submit"
+              >
+                {{ isSaving ? "Enviando..." : "Enviar convite" }}
+              </button>
+            </form>
+            <div v-if="invitationId" class="mt-4 rounded-lg bg-gray-50 p-3 text-sm">
+              <p>Compartilhe o ID <strong>#{{ invitationId }}</strong> com o convidado.</p>
+              <button
+                class="mt-2 text-red-700 underline disabled:opacity-60"
+                :disabled="isSaving"
+                type="button"
+                @click="revokeInvitation"
+              >
+                Revogar convite
+              </button>
+            </div>
+          </section>
+
+          <section class="rounded-xl border border-gray-200 bg-white p-5">
+            <h2 class="text-lg font-medium text-[#142744]">Adicionar participante</h2>
+            <form class="mt-4 flex flex-col gap-3" @submit.prevent="addParticipant">
+              <label class="text-sm font-medium" for="participant-id">ID do usuário</label>
+              <input
+                id="participant-id"
+                v-model="participantId"
+                class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-[#1D3F69]"
+                min="1"
+                placeholder="Ex.: 42"
+                required
+                type="number"
+              />
+              <button
+                class="rounded-lg border border-[#1D3F69] px-4 py-2.5 text-sm font-medium text-[#1D3F69] transition hover:bg-blue-50 disabled:opacity-60"
+                :disabled="isSaving"
+                type="submit"
+              >
+                Adicionar diretamente
+              </button>
+            </form>
+          </section>
+
+          <section class="rounded-xl border border-gray-200 bg-white p-5">
+            <h2 class="text-lg font-medium text-[#142744]">Colaboradores</h2>
+            <p class="mt-1 text-sm text-gray-500">
+              Colaboradores podem gerenciar atividades, participantes e resultados.
+            </p>
+            <form
               v-if="canManageCollaborators"
-              class="text-red-700 underline disabled:opacity-60"
+              class="mt-4 flex flex-col gap-3"
+              @submit.prevent="addCollaborator"
+            >
+              <label class="text-sm font-medium" for="collaborator-id">ID do usuário</label>
+              <input
+                id="collaborator-id"
+                v-model="collaboratorId"
+                class="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-[#1D3F69]"
+                min="1"
+                placeholder="Ex.: 42"
+                required
+                type="number"
+              />
+              <button
+                class="rounded-lg border border-gray-300 px-4 py-2.5 text-sm font-medium text-[#52657D] transition hover:bg-gray-50 disabled:opacity-60"
+                :disabled="isSaving"
+                type="submit"
+              >
+                Adicionar colaborador
+              </button>
+            </form>
+            <ul v-if="collaborators.length" class="mt-4 divide-y divide-gray-200">
+              <li
+                v-for="collaborator in collaborators"
+                :key="collaborator.id ?? collaborator.user_id"
+                class="flex items-center justify-between gap-3 py-3 text-sm"
+              >
+                <span>{{ collaborator.name ?? `Usuário #${collaborator.user_id}` }}</span>
+                <button
+                  v-if="canManageCollaborators"
+                  class="text-xs text-red-700 hover:underline disabled:opacity-60"
+                  :disabled="isSaving"
+                  type="button"
+                  @click="removeCollaborator(collaborator.user_id)"
+                >
+                  Remover
+                </button>
+              </li>
+            </ul>
+            <p v-else class="mt-4 text-sm text-gray-500">Nenhum colaborador ativo.</p>
+          </section>
+
+          <section v-if="canManage" class="rounded-xl border border-red-100 bg-white p-5">
+            <h2 class="text-lg font-medium text-[#142744]">
+              {{ classroom.status === "active" ? "Arquivar turma" : "Reativar turma" }}
+            </h2>
+            <p class="mt-1 text-sm text-gray-500">
+              {{ classroom.status === "active" ? "O histórico continuará disponível para consulta." : "A turma voltará a ficar ativa." }}
+            </p>
+            <button
+              class="mt-4 rounded-lg border border-red-200 px-4 py-2 text-sm font-medium text-red-700 transition hover:bg-red-50 disabled:opacity-60"
               :disabled="isSaving"
               type="button"
-              @click="removeCollaborator(collaborator.user_id)"
+              @click="toggleStatus"
             >
-              Remover
+              {{ classroom.status === "active" ? "Arquivar" : "Reativar" }}
             </button>
-          </li>
-        </ul>
-      </section>
+          </section>
+        </aside>
+      </div>
 
-      <section class="rounded-xl bg-white p-5 shadow-sm">
-        <h2 class="mb-4 text-xl font-medium">Participantes</h2>
-        <p v-if="participantNotice" class="mb-3 text-gray-600">{{ participantNotice }}</p>
-        <p v-if="participants.length === 0" class="text-gray-600">
-          Nenhum participante listado.
-        </p>
-        <ul v-else class="divide-y divide-gray-200">
-          <li
-            v-for="participant in participants"
-            :key="participant.id ?? participant.user_id"
-            class="flex flex-wrap justify-between gap-2 py-3"
-          >
-            <span>{{ participant.name ?? `Usuário #${participant.user_id}` }}</span>
-            <span v-if="participant.email" class="text-gray-600">{{ participant.email }}</span>
-          </li>
-        </ul>
-      </section>
-
-      <section class="mt-8 rounded-xl bg-white p-5 shadow-sm">
-        <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
-          <h2 class="text-xl font-medium">Atividades</h2>
-          <span class="text-sm text-gray-600">{{ activities.length }} atividade(s)</span>
+      <section v-if="activeTab === 'Atividades'" class="space-y-4">
+        <div v-if="isActivityFormOpen && canManage" class="rounded-xl border border-gray-200 bg-white p-5">
+          <div class="mb-4 flex items-center justify-between gap-4">
+            <div>
+              <h2 class="font-medium text-[#142744]">Atribuir lista</h2>
+              <p class="mt-1 text-sm text-gray-500">A turma recebe uma cópia congelada da lista selecionada.</p>
+            </div>
+            <button
+              class="text-sm text-gray-500 underline"
+              type="button"
+              @click="isActivityFormOpen = false"
+            >
+              Cancelar
+            </button>
+          </div>
+          <form class="grid gap-3 md:grid-cols-[1fr_1fr_auto]" @submit.prevent="createActivity">
+            <label class="sr-only" for="activity-title">Título da atividade</label>
+            <input
+              id="activity-title"
+              v-model="activityTitle"
+              class="rounded-lg border border-gray-300 px-4 py-3 outline-none focus:border-[#1D3F69]"
+              maxlength="160"
+              placeholder="Título da atividade"
+              required
+            />
+            <label class="sr-only" for="activity-question-set">Lista de questões</label>
+            <select
+              id="activity-question-set"
+              v-model="questionSetId"
+              class="rounded-lg border border-gray-300 bg-white px-4 py-3 outline-none focus:border-[#1D3F69]"
+              required
+            >
+              <option disabled value="">Selecione uma lista</option>
+              <option v-for="list in questionSets" :key="list.id" :value="String(list.id)">
+                {{ list.name }}
+              </option>
+            </select>
+            <button
+              class="rounded-lg bg-[#1D3F69] px-5 py-3 text-white transition hover:bg-[#173456] disabled:opacity-60"
+              :disabled="isSaving || questionSets.length === 0"
+              type="submit"
+            >
+              {{ isSaving ? "Atribuindo..." : "Atribuir" }}
+            </button>
+          </form>
         </div>
-        <p v-if="activityError" class="mb-4 text-red-700" role="alert">{{ activityError }}</p>
-        <form
-          v-if="canManage"
-          class="mb-6 grid max-w-3xl gap-3 md:grid-cols-[1fr_1fr_auto]"
-          @submit.prevent="createActivity"
-        >
-          <label class="sr-only" for="activity-title">Título da atividade</label>
-          <input
-            id="activity-title"
-            v-model="activityTitle"
-            class="rounded-lg border border-gray-300 px-4 py-3"
-            maxlength="160"
-            placeholder="Título da atividade"
-            required
-          />
-          <label class="sr-only" for="activity-question-set">Lista de questões</label>
-          <select
-            id="activity-question-set"
-            v-model="questionSetId"
-            class="rounded-lg border border-gray-300 bg-white px-4 py-3"
-            required
-          >
-            <option disabled value="">Selecione uma lista</option>
-            <option v-for="list in questionSets" :key="list.id" :value="String(list.id)">
-              {{ list.name }}
-            </option>
-          </select>
-          <button
-            class="rounded-lg bg-[#1D3F69] px-5 py-3 text-white disabled:opacity-60"
-            :disabled="isSaving || questionSets.length === 0"
-            type="submit"
-          >
-            Criar atividade
-          </button>
-        </form>
-        <p v-if="canManage && questionSets.length === 0" class="mb-4 text-sm text-gray-600">
-          Não há listas disponíveis para criar uma atividade.
+
+        <p v-if="activityError" class="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+          {{ activityError }}
         </p>
-        <p v-if="activities.length === 0" class="text-gray-600">
+        <p v-if="activities.length === 0" class="rounded-xl border border-dashed border-gray-300 px-5 py-12 text-center text-gray-500">
           Ainda não há atividades nesta turma.
         </p>
-        <ul v-else class="space-y-5">
-          <li
+        <div v-else class="space-y-3">
+          <article
             v-for="activity in activities"
             :key="activity.id"
-            class="rounded-lg border border-gray-200 p-4"
+            class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-4 rounded-xl border border-gray-200 bg-white p-5 transition hover:bg-gray-50/70"
           >
-            <header class="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 class="text-lg font-medium">{{ activity.title }}</h3>
-                <p class="text-sm text-gray-600">
-                  {{ activity.questions.length }} questão(ões) ·
-                  {{ activity.status === "active" ? "Ativa" : "Encerrada" }}
-                </p>
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="truncate font-medium text-[#142744]">{{ activity.title }}</h2>
+                <span class="rounded-full bg-gray-100 px-2.5 py-1 text-xs text-gray-600">
+                  Versão {{ activity.version_id }}
+                </span>
+                <span
+                  v-if="activity.status !== 'active'"
+                  class="rounded-full bg-[#FFD5C2] px-2.5 py-1 text-xs text-[#9F351B]"
+                >
+                  Encerrada
+                </span>
               </div>
+              <p class="mt-1 text-sm text-gray-500">
+                {{ activity.questions.length }} questões · sem prazo definido
+              </p>
+              <template v-if="canManage && getActivitySubmissionCount(activity) !== null">
+                <div class="mt-3 h-2 max-w-md overflow-hidden rounded-full bg-gray-100">
+                  <div
+                    class="h-full rounded-full bg-emerald-500 transition-all"
+                    :style="{ width: `${getActivityCompletionPercent(activity)}%` }"
+                  ></div>
+                </div>
+                <p class="mt-2 text-xs text-gray-500">
+                  {{ getActivitySubmissionCount(activity) }} entregas ·
+                  {{ getActivityPendingCount(activity) }} pendentes
+                </p>
+              </template>
+            </div>
+            <div class="flex shrink-0 flex-col items-end gap-2 sm:flex-row">
               <button
                 v-if="canManage"
-                class="rounded-lg border border-[#1D3F69] px-3 py-2 text-sm text-[#1D3F69] disabled:opacity-60"
+                class="rounded-lg border border-gray-300 px-3 py-2 text-xs font-medium text-[#52657D] transition hover:bg-white disabled:opacity-60"
                 :disabled="isSaving"
                 type="button"
                 @click="toggleActivityStatus(activity)"
@@ -525,7 +763,7 @@ watch(() => route.params.id, loadClassroom);
               </button>
               <RouterLink
                 v-if="activity.status === 'active'"
-                class="rounded-lg bg-[#1D3F69] px-3 py-2 text-sm text-white"
+                class="rounded-lg bg-[#1D3F69] px-3 py-2 text-center text-xs font-medium text-white transition hover:bg-[#173456]"
                 :to="{
                   name: 'answer',
                   params: { id: activity.question_set_id },
@@ -537,104 +775,121 @@ watch(() => route.params.id, loadClassroom);
               >
                 Responder
               </RouterLink>
-            </header>
-            <ol class="space-y-4">
-              <li v-for="question in activity.questions" :key="question.id">
-                <p class="font-medium">{{ question.position }}. {{ question.statement }}</p>
-                <ul class="mt-2 grid gap-2 sm:grid-cols-2">
-                  <li
-                    v-for="option in question.options"
-                    :key="option.id"
-                    class="rounded-md bg-gray-50 px-3 py-2"
-                  >
-                    {{ option.text }}
-                  </li>
-                </ul>
-              </li>
-            </ol>
-          </li>
-        </ul>
+            </div>
+          </article>
+          <p class="pt-2 text-xs text-gray-500">
+            Cada atividade usa uma cópia congelada da lista. Alterações na lista original não afetam a turma.
+          </p>
+        </div>
       </section>
 
-      <section v-if="canManage" class="mt-8 rounded-xl bg-white p-5 shadow-sm">
-        <div class="mb-5 flex flex-wrap items-center justify-between gap-4">
-          <h2 class="text-xl font-medium">Resultados</h2>
-          <label class="flex items-center gap-2">
-            <span class="text-sm">Atividade</span>
-            <select
-              v-model="resultActivityId"
-              class="rounded-lg border border-gray-300 bg-white px-3 py-2"
-              @change="filterSubmissions"
-            >
-              <option value="">Todas</option>
-              <option v-for="activity in activities" :key="activity.id" :value="String(activity.id)">
-                {{ activity.title }}
-              </option>
-            </select>
-          </label>
+      <section v-if="activeTab === 'Resultados' && canManage" class="space-y-6">
+        <p v-if="submissionStatsError" class="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
+          Não foi possível calcular todos os indicadores: {{ submissionStatsError }}
+        </p>
+        <div class="grid gap-4 md:grid-cols-3">
+          <article class="rounded-xl border border-gray-200 bg-white p-5">
+            <p class="text-sm text-gray-500">Taxa de realização</p>
+            <p class="mt-2 text-4xl font-semibold text-[#142744]">
+              {{ submissionStatsAvailable ? `${completionRate}%` : "—" }}
+            </p>
+            <p class="mt-1 text-xs text-gray-500">
+              {{ submissionStatsAvailable ? `${submittedSubmissionCount} de ${expectedSubmissionCount} entregas` : "Dados indisponíveis" }}
+            </p>
+          </article>
+          <article class="rounded-xl border border-gray-200 bg-white p-5">
+            <p class="text-sm text-gray-500">Submissões recebidas</p>
+            <p class="mt-2 text-4xl font-semibold text-[#142744]">
+              {{ submissionStatsAvailable ? submittedSubmissionCount : "—" }}
+            </p>
+            <p class="mt-1 text-xs text-gray-500">Em todas as atividades da turma</p>
+          </article>
+          <article class="rounded-xl border border-gray-200 bg-white p-5">
+            <p class="text-sm text-gray-500">Entregas pendentes</p>
+            <p class="mt-2 text-4xl font-semibold text-[#AA4243]">
+              {{ submissionStatsAvailable ? pendingActiveSubmissions : "—" }}
+            </p>
+            <p class="mt-1 text-xs text-gray-500">Considerando atividades ativas</p>
+          </article>
         </div>
-        <p v-if="submissionsError" class="mb-4 text-red-700" role="alert">
-          {{ submissionsError }}
-        </p>
-        <p v-if="submissions.length === 0" class="text-gray-600">
-          Nenhuma submissão encontrada.
-        </p>
-        <ul v-else class="divide-y divide-gray-200">
-          <li
-            v-for="submission in submissions"
-            :key="submission.id"
-            class="flex flex-wrap items-center justify-between gap-3 py-4"
-          >
+
+        <section class="rounded-xl border border-gray-200 bg-white p-5">
+          <div class="mb-5 flex flex-wrap items-center justify-between gap-4">
             <div>
-              <p class="font-medium">
-                {{ submission.user?.name ?? `Usuário #${submission.user_id}` }}
-              </p>
-              <p class="text-sm text-gray-600">
-                {{ new Date(submission.created_at).toLocaleString() }}
-                · {{ submission.answers?.length ?? 0 }} resposta(s)
-              </p>
+              <h2 class="text-lg font-medium text-[#142744]">Submissões</h2>
+              <p class="mt-1 text-sm text-gray-500">Consulte as entregas recebidas pela turma.</p>
             </div>
-            <RouterLink
-              class="text-[#1D3F69] underline"
-              :to="`/submissions/${submission.id}`"
+            <label class="flex items-center gap-2 text-sm">
+              <span>Atividade</span>
+              <select
+                v-model="resultActivityId"
+                class="rounded-lg border border-gray-300 bg-white px-3 py-2"
+                @change="filterSubmissions"
+              >
+                <option value="">Todas</option>
+                <option v-for="activity in activities" :key="activity.id" :value="String(activity.id)">
+                  {{ activity.title }}
+                </option>
+              </select>
+            </label>
+          </div>
+          <p v-if="submissionsError" class="mb-4 text-sm text-red-700" role="alert">
+            {{ submissionsError }}
+          </p>
+          <p v-if="submissions.length === 0" class="py-8 text-center text-sm text-gray-500">
+            Nenhuma submissão encontrada.
+          </p>
+          <ul v-else class="divide-y divide-gray-200">
+            <li
+              v-for="submission in submissions"
+              :key="submission.id"
+              class="flex flex-wrap items-center justify-between gap-3 py-4"
             >
-              Ver submissão
-            </RouterLink>
-          </li>
-        </ul>
-        <nav
-          v-if="submissionsPagination.last_page > 1"
-          aria-label="Paginação dos resultados"
-          class="mt-5 flex items-center justify-between"
-        >
-          <button
-            class="rounded-lg border border-gray-300 px-4 py-2 disabled:opacity-50"
-            :disabled="submissionsPagination.current_page <= 1"
-            type="button"
-            @click="loadSubmissions(submissionsPagination.current_page - 1)"
+              <div>
+                <p class="font-medium text-[#142744]">
+                  {{ submission.user?.name ?? `Usuário #${submission.user_id}` }}
+                </p>
+                <p class="mt-1 text-sm text-gray-500">
+                  {{ activities.find((item) => item.id === submission.activity_id)?.title ?? `Atividade #${submission.activity_id}` }}
+                  · {{ new Date(submission.created_at).toLocaleString() }}
+                  · {{ submission.answers?.length ?? 0 }} respostas
+                </p>
+              </div>
+              <RouterLink
+                class="text-sm font-medium text-[#1D3F69] underline"
+                :to="`/submissions/${submission.id}`"
+              >
+                Ver submissão
+              </RouterLink>
+            </li>
+          </ul>
+          <nav
+            v-if="submissionsPagination.last_page > 1"
+            aria-label="Paginação das submissões"
+            class="mt-5 flex items-center justify-between border-t border-gray-200 pt-4"
           >
-            Anterior
-          </button>
-          <span>
-            Página {{ submissionsPagination.current_page }} de {{ submissionsPagination.last_page }}
-          </span>
-          <button
-            class="rounded-lg border border-gray-300 px-4 py-2 disabled:opacity-50"
-            :disabled="submissionsPagination.current_page >= submissionsPagination.last_page"
-            type="button"
-            @click="loadSubmissions(submissionsPagination.current_page + 1)"
-          >
-            Próxima
-          </button>
-        </nav>
+            <button
+              class="rounded-lg border border-gray-300 px-4 py-2 text-sm disabled:opacity-50"
+              :disabled="submissionsPagination.current_page <= 1"
+              type="button"
+              @click="loadSubmissions(submissionsPagination.current_page - 1)"
+            >
+              Anterior
+            </button>
+            <span class="text-sm text-gray-500">
+              Página {{ submissionsPagination.current_page }} de {{ submissionsPagination.last_page }}
+            </span>
+            <button
+              class="rounded-lg border border-gray-300 px-4 py-2 text-sm disabled:opacity-50"
+              :disabled="submissionsPagination.current_page >= submissionsPagination.last_page"
+              type="button"
+              @click="loadSubmissions(submissionsPagination.current_page + 1)"
+            >
+              Próxima
+            </button>
+          </nav>
+        </section>
       </section>
-      <button
-        class="mt-6 rounded-lg border border-[#1D3F69] px-4 py-2 text-[#1D3F69]"
-        type="button"
-        @click="openInvitationAcceptance"
-      >
-        Aceitar convite por ID
-      </button>
     </template>
     <p v-else-if="!error" class="text-gray-600">Turma não encontrada.</p>
   </main>
