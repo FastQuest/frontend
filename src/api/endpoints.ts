@@ -40,6 +40,7 @@ export const endpoints = {
             `classrooms/${id}/collaborators/${userId}`,
         invitations: (id: number | string) => `classrooms/${id}/invitations`,
         activities: (id: number | string) => `classrooms/${id}/activities`,
+        submissions: (id: number | string) => `classrooms/${id}/submissions`,
         activityStatus: (id: number | string, activityId: number | string) =>
             `classrooms/${id}/activities/${activityId}/status`,
         invitationById: (id: number | string, invitationId: number | string) =>

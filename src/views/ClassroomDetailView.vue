@@ -12,6 +12,11 @@ import { classroomRepository } from "@/repositories/classroomRepository";
 import { classroomActivityRepository } from "@/repositories/classroomActivityRepository";
 import { questionSetRepository } from "@/repositories/questionSetRepository";
 import type { List } from "@/models/List";
+import type { Pagination } from "@/models/Pagination";
+import {
+  submissionRepository,
+  type Submission,
+} from "@/repositories/submissionRepository";
 
 const route = useRoute();
 const router = useRouter();
@@ -21,6 +26,13 @@ const participants = ref<ClassroomParticipant[]>([]);
 const collaborators = ref<ClassroomCollaborator[]>([]);
 const activities = ref<ClassroomActivity[]>([]);
 const questionSets = ref<List[]>([]);
+const submissions = ref<Submission[]>([]);
+const submissionsPagination = ref<Pagination>({
+  current_page: 1,
+  last_page: 1,
+  per_page: 10,
+  total: 0,
+});
 const participantId = ref("");
 const collaboratorId = ref("");
 const invitationUserId = ref("");
@@ -29,9 +41,11 @@ const isSaving = ref(false);
 const error = ref("");
 const participantNotice = ref("");
 const activityError = ref("");
+const submissionsError = ref("");
 const success = ref("");
 const activityTitle = ref("");
 const questionSetId = ref("");
+const resultActivityId = ref("");
 const invitationId = ref<number | null>(null);
 const hasManagementAccess = ref(false);
 const isOwner = computed(() => classroom.value?.creator_id === authStore.user?.id);
@@ -76,8 +90,34 @@ async function loadClassroom() {
     const listsResult = await questionSetRepository.getLists({ page: 1, perPage: 100 });
     if (listsResult.error) activityError.value = listsResult.error;
     else questionSets.value = listsResult.data?.items ?? [];
+    await loadSubmissions();
   }
   isLoading.value = false;
+}
+
+async function loadSubmissions(page = submissionsPagination.value.current_page) {
+  if (!canManage.value) return;
+  submissionsError.value = "";
+  const result = await submissionRepository.getClassroomSubmissions(
+    Number(route.params.id),
+    {
+      activityId: resultActivityId.value ? Number(resultActivityId.value) : undefined,
+      page,
+      perPage: submissionsPagination.value.per_page,
+    },
+  );
+  if (result.error) {
+    submissionsError.value = result.error;
+    return;
+  }
+  submissions.value = result.data?.data ?? [];
+  submissionsPagination.value =
+    result.data?.pagination ?? submissionsPagination.value;
+}
+
+async function filterSubmissions() {
+  submissionsPagination.value.current_page = 1;
+  await loadSubmissions(1);
 }
 
 async function addParticipant() {
@@ -478,6 +518,13 @@ watch(() => route.params.id, loadClassroom);
               >
                 {{ activity.status === "active" ? "Encerrar" : "Reabrir" }}
               </button>
+              <RouterLink
+                v-if="activity.status === 'active'"
+                class="rounded-lg bg-[#1D3F69] px-3 py-2 text-sm text-white"
+                :to="`/classrooms/${classroom.id}/activities/${activity.id}/answer`"
+              >
+                Responder
+              </RouterLink>
             </header>
             <ol class="space-y-4">
               <li v-for="question in activity.questions" :key="question.id">
@@ -495,6 +542,79 @@ watch(() => route.params.id, loadClassroom);
             </ol>
           </li>
         </ul>
+      </section>
+
+      <section v-if="canManage" class="mt-8 rounded-xl bg-white p-5 shadow-sm">
+        <div class="mb-5 flex flex-wrap items-center justify-between gap-4">
+          <h2 class="text-xl font-medium">Resultados</h2>
+          <label class="flex items-center gap-2">
+            <span class="text-sm">Atividade</span>
+            <select
+              v-model="resultActivityId"
+              class="rounded-lg border border-gray-300 bg-white px-3 py-2"
+              @change="filterSubmissions"
+            >
+              <option value="">Todas</option>
+              <option v-for="activity in activities" :key="activity.id" :value="String(activity.id)">
+                {{ activity.title }}
+              </option>
+            </select>
+          </label>
+        </div>
+        <p v-if="submissionsError" class="mb-4 text-red-700" role="alert">
+          {{ submissionsError }}
+        </p>
+        <p v-if="submissions.length === 0" class="text-gray-600">
+          Nenhuma submissão encontrada.
+        </p>
+        <ul v-else class="divide-y divide-gray-200">
+          <li
+            v-for="submission in submissions"
+            :key="submission.id"
+            class="flex flex-wrap items-center justify-between gap-3 py-4"
+          >
+            <div>
+              <p class="font-medium">
+                {{ submission.user?.name ?? `Usuário #${submission.user_id}` }}
+              </p>
+              <p class="text-sm text-gray-600">
+                {{ new Date(submission.created_at).toLocaleString() }}
+                · {{ submission.answers?.length ?? 0 }} resposta(s)
+              </p>
+            </div>
+            <RouterLink
+              class="text-[#1D3F69] underline"
+              :to="`/submissions/${submission.id}`"
+            >
+              Ver submissão
+            </RouterLink>
+          </li>
+        </ul>
+        <nav
+          v-if="submissionsPagination.last_page > 1"
+          aria-label="Paginação dos resultados"
+          class="mt-5 flex items-center justify-between"
+        >
+          <button
+            class="rounded-lg border border-gray-300 px-4 py-2 disabled:opacity-50"
+            :disabled="submissionsPagination.current_page <= 1"
+            type="button"
+            @click="loadSubmissions(submissionsPagination.current_page - 1)"
+          >
+            Anterior
+          </button>
+          <span>
+            Página {{ submissionsPagination.current_page }} de {{ submissionsPagination.last_page }}
+          </span>
+          <button
+            class="rounded-lg border border-gray-300 px-4 py-2 disabled:opacity-50"
+            :disabled="submissionsPagination.current_page >= submissionsPagination.last_page"
+            type="button"
+            @click="loadSubmissions(submissionsPagination.current_page + 1)"
+          >
+            Próxima
+          </button>
+        </nav>
       </section>
       <button
         class="mt-6 rounded-lg border border-[#1D3F69] px-4 py-2 text-[#1D3F69]"
