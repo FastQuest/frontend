@@ -35,11 +35,12 @@ async function request<T>(
   body?: unknown,
   tokenRequired = false,
 ): Promise<ApiClientResult<T>> {
+  const hasBody = body !== undefined && !["GET", "HEAD"].includes(method.toUpperCase());
   const headers: Record<string, string> = {
     Accept: "application/json",
   };
 
-  if (body !== undefined) {
+  if (hasBody) {
     headers["Content-Type"] = "application/json";
   }
 
@@ -56,7 +57,7 @@ async function request<T>(
     headers,
   };
 
-  if (body !== undefined) {
+  if (hasBody) {
     options.body = JSON.stringify(body);
   }
 
