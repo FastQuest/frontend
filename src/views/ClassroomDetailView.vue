@@ -3,11 +3,15 @@ import { computed, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { useAuthStore } from "@/stores/authStore";
 import type {
+  ClassroomActivity,
   Classroom,
   ClassroomCollaborator,
   ClassroomParticipant,
 } from "@/models/Classroom";
 import { classroomRepository } from "@/repositories/classroomRepository";
+import { classroomActivityRepository } from "@/repositories/classroomActivityRepository";
+import { questionSetRepository } from "@/repositories/questionSetRepository";
+import type { List } from "@/models/List";
 
 const route = useRoute();
 const router = useRouter();
@@ -15,13 +19,19 @@ const authStore = useAuthStore();
 const classroom = ref<Classroom | null>(null);
 const participants = ref<ClassroomParticipant[]>([]);
 const collaborators = ref<ClassroomCollaborator[]>([]);
+const activities = ref<ClassroomActivity[]>([]);
+const questionSets = ref<List[]>([]);
 const participantId = ref("");
 const collaboratorId = ref("");
 const invitationUserId = ref("");
 const isLoading = ref(true);
 const isSaving = ref(false);
 const error = ref("");
+const participantNotice = ref("");
+const activityError = ref("");
 const success = ref("");
+const activityTitle = ref("");
+const questionSetId = ref("");
 const invitationId = ref<number | null>(null);
 const hasManagementAccess = ref(false);
 const isOwner = computed(() => classroom.value?.creator_id === authStore.user?.id);
@@ -38,22 +48,35 @@ async function loadClassroom() {
     return;
   }
 
-  const [classroomsResult, participantsResult, collaboratorsResult] = await Promise.all([
+  const [classroomsResult, participantsResult, collaboratorsResult, activitiesResult] = await Promise.all([
     classroomRepository.getClassrooms(),
     classroomRepository.getParticipants(classroomId),
     classroomRepository.getCollaborators(classroomId),
+    classroomActivityRepository.getActivities(classroomId),
   ]);
   classroom.value =
     classroomsResult.data?.find((item) => item.id === classroomId) ?? null;
   if (classroomsResult.error) error.value = classroomsResult.error;
   else if (!classroom.value) error.value = "Turma não encontrada.";
 
-  if (participantsResult.error && !error.value) {
-    error.value = participantsResult.error;
+  participantNotice.value = "";
+  if (participantsResult.error) {
+    if (participantsResult.status === 403) {
+      participantNotice.value = "A lista de participantes está disponível apenas para a equipe da turma.";
+    } else if (!error.value) {
+      error.value = participantsResult.error;
+    }
   }
   participants.value = participantsResult.data ?? [];
   collaborators.value = collaboratorsResult.data ?? [];
   hasManagementAccess.value = Boolean(collaboratorsResult.data);
+  activities.value = activitiesResult.data ?? [];
+  activityError.value = activitiesResult.error ?? "";
+  if (canManage.value) {
+    const listsResult = await questionSetRepository.getLists({ page: 1, perPage: 100 });
+    if (listsResult.error) activityError.value = listsResult.error;
+    else questionSets.value = listsResult.data?.items ?? [];
+  }
   isLoading.value = false;
 }
 
@@ -182,6 +205,48 @@ async function toggleStatus() {
   } else {
     classroom.value.status = nextStatus;
     success.value = nextStatus === "active" ? "Turma reativada." : "Turma arquivada.";
+  }
+  isSaving.value = false;
+}
+
+async function createActivity() {
+  const title = activityTitle.value.trim();
+  const selectedQuestionSetId = Number(questionSetId.value);
+  if (!title || !Number.isInteger(selectedQuestionSetId) || selectedQuestionSetId <= 0 || isSaving.value) {
+    activityError.value = "Informe um título e selecione uma lista.";
+    return;
+  }
+
+  isSaving.value = true;
+  activityError.value = "";
+  const result = await classroomActivityRepository.createActivity(
+    Number(route.params.id),
+    { title, question_set_id: selectedQuestionSetId },
+  );
+  if (result.error) {
+    activityError.value = result.error;
+  } else if (result.data) {
+    activities.value.unshift(result.data);
+    activityTitle.value = "";
+    questionSetId.value = "";
+  }
+  isSaving.value = false;
+}
+
+async function toggleActivityStatus(activity: ClassroomActivity) {
+  if (isSaving.value) return;
+  isSaving.value = true;
+  activityError.value = "";
+  const nextStatus = activity.status === "active" ? "inactive" : "active";
+  const result = await classroomActivityRepository.updateStatus(
+    Number(route.params.id),
+    activity.id,
+    nextStatus,
+  );
+  if (result.error) {
+    activityError.value = result.error;
+  } else {
+    activity.status = nextStatus;
   }
   isSaving.value = false;
 }
@@ -328,6 +393,7 @@ watch(() => route.params.id, loadClassroom);
 
       <section class="rounded-xl bg-white p-5 shadow-sm">
         <h2 class="mb-4 text-xl font-medium">Participantes</h2>
+        <p v-if="participantNotice" class="mb-3 text-gray-600">{{ participantNotice }}</p>
         <p v-if="participants.length === 0" class="text-gray-600">
           Nenhum participante listado.
         </p>
@@ -339,6 +405,94 @@ watch(() => route.params.id, loadClassroom);
           >
             <span>{{ participant.name ?? `Usuário #${participant.user_id}` }}</span>
             <span v-if="participant.email" class="text-gray-600">{{ participant.email }}</span>
+          </li>
+        </ul>
+      </section>
+
+      <section class="mt-8 rounded-xl bg-white p-5 shadow-sm">
+        <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <h2 class="text-xl font-medium">Atividades</h2>
+          <span class="text-sm text-gray-600">{{ activities.length }} atividade(s)</span>
+        </div>
+        <p v-if="activityError" class="mb-4 text-red-700" role="alert">{{ activityError }}</p>
+        <form
+          v-if="canManage"
+          class="mb-6 grid max-w-3xl gap-3 md:grid-cols-[1fr_1fr_auto]"
+          @submit.prevent="createActivity"
+        >
+          <label class="sr-only" for="activity-title">Título da atividade</label>
+          <input
+            id="activity-title"
+            v-model="activityTitle"
+            class="rounded-lg border border-gray-300 px-4 py-3"
+            maxlength="160"
+            placeholder="Título da atividade"
+            required
+          />
+          <label class="sr-only" for="activity-question-set">Lista de questões</label>
+          <select
+            id="activity-question-set"
+            v-model="questionSetId"
+            class="rounded-lg border border-gray-300 bg-white px-4 py-3"
+            required
+          >
+            <option disabled value="">Selecione uma lista</option>
+            <option v-for="list in questionSets" :key="list.id" :value="String(list.id)">
+              {{ list.name }}
+            </option>
+          </select>
+          <button
+            class="rounded-lg bg-[#1D3F69] px-5 py-3 text-white disabled:opacity-60"
+            :disabled="isSaving || questionSets.length === 0"
+            type="submit"
+          >
+            Criar atividade
+          </button>
+        </form>
+        <p v-if="canManage && questionSets.length === 0" class="mb-4 text-sm text-gray-600">
+          Não há listas disponíveis para criar uma atividade.
+        </p>
+        <p v-if="activities.length === 0" class="text-gray-600">
+          Ainda não há atividades nesta turma.
+        </p>
+        <ul v-else class="space-y-5">
+          <li
+            v-for="activity in activities"
+            :key="activity.id"
+            class="rounded-lg border border-gray-200 p-4"
+          >
+            <header class="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 class="text-lg font-medium">{{ activity.title }}</h3>
+                <p class="text-sm text-gray-600">
+                  {{ activity.questions.length }} questão(ões) ·
+                  {{ activity.status === "active" ? "Ativa" : "Encerrada" }}
+                </p>
+              </div>
+              <button
+                v-if="canManage"
+                class="rounded-lg border border-[#1D3F69] px-3 py-2 text-sm text-[#1D3F69] disabled:opacity-60"
+                :disabled="isSaving"
+                type="button"
+                @click="toggleActivityStatus(activity)"
+              >
+                {{ activity.status === "active" ? "Encerrar" : "Reabrir" }}
+              </button>
+            </header>
+            <ol class="space-y-4">
+              <li v-for="question in activity.questions" :key="question.id">
+                <p class="font-medium">{{ question.position }}. {{ question.statement }}</p>
+                <ul class="mt-2 grid gap-2 sm:grid-cols-2">
+                  <li
+                    v-for="option in question.options"
+                    :key="option.id"
+                    class="rounded-md bg-gray-50 px-3 py-2"
+                  >
+                    {{ option.text }}
+                  </li>
+                </ul>
+              </li>
+            </ol>
           </li>
         </ul>
       </section>

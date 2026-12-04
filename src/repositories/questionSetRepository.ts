@@ -13,6 +13,8 @@ export const questionSetRepository = {
 
     try {
       const response = await ApiClient.get(`${endpoints.questionSets.base}?${query}`, null, false)
+      if (response.error) return { error: response.error }
+      if (!response.data) return { error: "Resposta inválida da API" }
       const data = await response.data as ApiResponse<JsonList[]>
       if (!data.data) return { data: { items: [], pagination: data.pagination } }
       const lists = data.data.map(l => mapListFromJson(l));
@@ -27,6 +29,8 @@ export const questionSetRepository = {
 
     try {
       const response = await ApiClient.get(`${endpoints.questionSets.byId(id)}?${query}`, null, false)
+      if (response.error) return { error: response.error }
+      if (!response.data) return { error: "Resposta inválida da API" }
       const data = await response.data as JsonList
       const list = mapListFromJson(data)
       return { data: list }
