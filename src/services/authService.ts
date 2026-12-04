@@ -21,6 +21,8 @@ export interface UserProfile {
   id: number;
   name: string;
   email: string;
+  role?: string;
+  is_admin?: boolean;
 }
 
 export interface AuthToken {

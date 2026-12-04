@@ -49,8 +49,13 @@ const resultActivityId = ref("");
 const invitationId = ref<number | null>(null);
 const hasManagementAccess = ref(false);
 const isOwner = computed(() => classroom.value?.creator_id === authStore.user?.id);
+const isAdmin = computed(
+  () =>
+    authStore.user?.is_admin === true ||
+    authStore.user?.role?.toLowerCase() === "admin",
+);
 const canManage = computed(() => isOwner.value || hasManagementAccess.value);
-const canManageCollaborators = computed(() => isOwner.value);
+const canManageCollaborators = computed(() => isOwner.value || isAdmin.value);
 
 async function loadClassroom() {
   isLoading.value = true;
