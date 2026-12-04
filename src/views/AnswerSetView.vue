@@ -12,6 +12,8 @@ import type { Pagination } from '@/models/Pagination';
 import AppPagNav from '@/components/layout/AppPagNav.vue';
 import { usePopUp } from '@/composables/popup';
 import type { Question } from '@/models/Question';
+import { classroomActivityRepository } from '@/repositories/classroomActivityRepository';
+import type { ClassroomActivity } from '@/models/Classroom';
 
 const route = useRoute()
 const router = useRouter()
@@ -22,9 +24,32 @@ const showCorrect = ref(false);
 const main = ref<HTMLElement | null>(null);
 
 const list = ref<List | null>(null)
+const activity = ref<ClassroomActivity | null>(null)
+const activityId = computed(() => parseRouteId(route.query.activity_id));
+const classroomId = computed(() => parseRouteId(route.query.classroom_id));
+const isActivityMode = computed(() => route.query.activity_id !== undefined);
+const pageTitle = computed(() => activity.value?.title ?? list.value?.name ?? 'Carregando...');
+const answerStorageKey = computed(() =>
+  activityId.value ? `activity-${activityId.value}` : `list-${route.params.id}`,
+);
+const reviewStorageKey = computed(() =>
+  activityId.value ? `activity-review-${activityId.value}` : `list-review-${route.params.id}`,
+);
+const submissionStorageKey = computed(() =>
+  activityId.value
+    ? `activity-submission-${activityId.value}`
+    : `last-submission-${route.params.id}`,
+);
+
+function parseRouteId(value: unknown): number | undefined {
+  if (typeof value !== 'string' || value.trim() === '') return undefined;
+  const id = Number(value);
+  return Number.isInteger(id) && id > 0 ? id : undefined;
+}
 
 const fetchList = async (id: number) => {
   error.value = null
+  if (isActivityMode.value) return
 
   const { data } = await questionSetRepository.getListById(id)
 
@@ -41,8 +66,44 @@ const questionIDs = ref<number[]>([])
 async function fetchQuestionIDs(questionSetId: number) {
   error.value = null
 
+  if (isActivityMode.value) {
+    if (!classroomId.value || !activityId.value) {
+      error.value = 'Identificadores da turma e atividade inválidos.';
+      return;
+    }
+
+    const result = await classroomActivityRepository.getActivities(classroomId.value);
+    if (result.error) {
+      error.value = result.error;
+      return;
+    }
+
+    activity.value = result.data?.find((item) => item.id === activityId.value) ?? null;
+    if (!activity.value) {
+      error.value = 'Atividade não encontrada nesta turma.';
+      return;
+    }
+    if (activity.value.status !== 'active') {
+      error.value = 'Esta atividade está encerrada e não aceita novas respostas.';
+      return;
+    }
+    if (activity.value.question_set_id !== questionSetId) {
+      error.value = 'A atividade não corresponde à lista informada.';
+      return;
+    }
+
+    questionIDs.value = [...activity.value.questions]
+      .sort((a, b) => a.position - b.position)
+      .map((question) => question.id);
+    return;
+  }
+
   const { data } = await questionRepository.getQuestionsByQuestionSetId(questionSetId)
-  questionIDs.value = data!
+  if (!data) {
+    error.value = 'Não foi possível carregar as questões da lista.';
+    return;
+  }
+  questionIDs.value = data
 }
 
 const pagination = ref<Pagination>({
@@ -64,21 +125,47 @@ const initPagination = () => {
 const fetchQuestion = async (id: number) => {
   error.value = null
 
+  if (isActivityMode.value) {
+    const snapshotQuestion = activity.value?.questions.find((item) => item.id === id);
+    if (!snapshotQuestion) {
+      error.value = 'Questão não encontrada na atividade.';
+      return;
+    }
+    question.value = {
+      id: snapshotQuestion.id,
+      statement: snapshotQuestion.statement,
+      createdAt: '',
+      updatedAt: null,
+      source: null,
+      subject: null,
+      user: null,
+      question_options: snapshotQuestion.options.map((option) => ({
+        ...option,
+        is_correct: false,
+        question_id: snapshotQuestion.id,
+      })),
+    };
+    return;
+  }
+
   const { data }= await questionRepository.getQuestion(id, ["question-options"])
-  console.log(data)
-  question.value = data!
+  if (!data) {
+    error.value = 'Não foi possível carregar a questão.';
+    return;
+  }
+  question.value = data
 
 }
 
 const userAnswers = ref<Record<number, {letter: string, answerId: number} | null>>({});
 
 const initializeAnswers = () => {
-  const listId = list.value?.id
+  const listId = Number(route.params.id)
   if (!listId) return
 
-  const storageKey = `list-${listId}`
-  const submissionKey = `last-submission-${listId}`
-  const reviewKey = `list-review-${listId}`
+  const storageKey = answerStorageKey.value
+  const submissionKey = submissionStorageKey.value
+  const reviewKey = reviewStorageKey.value
   const newAnswers: Record<number, {letter: string, answerId: number} | null> = {};
   const stored = localStorage.getItem(storageKey)
   let savedAnswers: Record<number, {letter: string, answerId: number} | null> = {}
@@ -125,19 +212,43 @@ const { open } = usePopUp();
 
 const finishList = () => {
   open(() => {
-    router.push(`/lists/${list.value?.id}/answer/check`)
+    router.push({
+      name: 'checkanswer',
+      params: { id: route.params.id },
+      query: isActivityMode.value
+        ? {
+            classroom_id: String(classroomId.value),
+            activity_id: String(activityId.value),
+          }
+        : {},
+    })
   })
 }
 
 const initComponent = async () => {
   isLoading.value = true
-  if (!Number(route.params.id)) {
+  const listId = Number(route.params.id);
+  if (!Number.isInteger(listId) || listId <= 0) {
     router.push(`/error?code=ID400`)
     return
   }
 
-  await fetchList(Number(route.params.id));
-  await fetchQuestionIDs(Number(route.params.id));
+  if (isActivityMode.value && (!activityId.value || !classroomId.value)) {
+    error.value = 'Identificadores da turma e atividade inválidos.';
+    isLoading.value = false;
+    return;
+  }
+
+  await fetchList(listId);
+  if (error.value) {
+    isLoading.value = false;
+    return;
+  }
+  await fetchQuestionIDs(listId);
+  if (error.value) {
+    isLoading.value = false;
+    return;
+  }
   initPagination()
 
   initializeAnswers();
@@ -152,6 +263,7 @@ const initComponent = async () => {
 onMounted(initComponent);
 
 watch(() => pagination.value.current_page, async () => {
+  if (questionIDs.value.length === 0) return;
   await fetchQuestion(questionIDs.value[pagination.value.current_page - 1]);
   main.value?.scrollIntoView({
     behavior: 'smooth', // Faz a animação suave
@@ -160,17 +272,22 @@ watch(() => pagination.value.current_page, async () => {
 })
 
 watch(userAnswers, async () => {
-  localStorage.setItem(`list-${list.value?.id}`, JSON.stringify(userAnswers.value));
+  if (questionIDs.value.length > 0) {
+    localStorage.setItem(answerStorageKey.value, JSON.stringify(userAnswers.value));
+  }
 }, { deep: true })
 
-watch(() => route.params.id, initComponent);
+watch(
+  () => [route.params.id, route.query.classroom_id, route.query.activity_id],
+  initComponent,
+);
 </script>
 
 <template>
-  <main v-if="!isLoading" ref="main" class="page-gutter flex flex-col w-full py-16 gap-8">
+  <main v-if="!isLoading && !error" ref="main" class="page-gutter flex flex-col w-full py-16 gap-8">
     <header class="w-full flex items-center justify-between">
       <div class="flex gap-3 h-full w-fit items-center">
-        <h1 class="text-black text-2xl leading-none align-middle p-0 m-0 inline mt-1.5">{{ list?.name ?? 'Carregando...' }}</h1>
+        <h1 class="text-black text-2xl leading-none align-middle p-0 m-0 inline mt-1.5">{{ pageTitle }}</h1>
       </div>
     </header>
     <div class="flex gap-8">
@@ -214,4 +331,5 @@ watch(() => route.params.id, initComponent);
 
     <AppPagNav v-model="pagination" />
   </main>
+  <p v-else-if="error" class="page-gutter py-16 text-red-700" role="alert">{{ error }}</p>
 </template>

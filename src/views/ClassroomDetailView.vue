@@ -526,7 +526,14 @@ watch(() => route.params.id, loadClassroom);
               <RouterLink
                 v-if="activity.status === 'active'"
                 class="rounded-lg bg-[#1D3F69] px-3 py-2 text-sm text-white"
-                :to="`/classrooms/${classroom.id}/activities/${activity.id}/answer`"
+                :to="{
+                  name: 'answer',
+                  params: { id: activity.question_set_id },
+                  query: {
+                    classroom_id: String(classroom.id),
+                    activity_id: String(activity.id),
+                  },
+                }"
               >
                 Responder
               </RouterLink>

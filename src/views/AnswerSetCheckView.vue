@@ -7,12 +7,36 @@ import { questionOptionRepository } from '@/repositories/answerRepository';
 import { questionRepository } from '@/repositories/questionRepository';
 import { submissionRepository } from '@/repositories/submissionRepository';
 import { onMounted, ref } from 'vue';
-import { useRoute } from 'vue-router';
+import { RouterLink, useRoute } from 'vue-router';
+import { classroomActivityRepository } from '@/repositories/classroomActivityRepository';
+import type { ClassroomActivityQuestion } from '@/models/Classroom';
 
 const route = useRoute();
 const questions = ref<Question[]>([]);
 const answersMap = ref<Record<number, QuestionOption>>({});
 const userAnswersIds = ref<Record<number, {letter: string, answerId: number} | null>>({});
+const error = ref('');
+
+const getRouteId = (value: unknown): number | undefined => {
+  if (typeof value !== 'string' || value.trim() === '') return undefined;
+  const id = Number(value);
+  return Number.isInteger(id) && id > 0 ? id : undefined;
+};
+
+const mapActivityQuestion = (question: ClassroomActivityQuestion): Question => ({
+  id: question.id,
+  statement: question.statement,
+  createdAt: '',
+  updatedAt: null,
+  source: null,
+  subject: null,
+  user: null,
+  question_options: question.options.map((option) => ({
+    ...option,
+    is_correct: false,
+    question_id: question.id,
+  })),
+});
 
 const pagination = ref<Pagination>({
   current_page: 1,
@@ -21,9 +45,9 @@ const pagination = ref<Pagination>({
   total: 0
 })
 
-const getUserAnswersIds = (listId: number) => {
-  const draftKey = `list-${listId}`
-  const reviewKey = `list-review-${listId}`
+const getUserAnswersIds = (listId: number, activityId?: number) => {
+  const draftKey = activityId ? `activity-${activityId}` : `list-${listId}`
+  const reviewKey = activityId ? `activity-review-${activityId}` : `list-review-${listId}`
 
   try {
     const stored = localStorage.getItem(draftKey) ?? localStorage.getItem(reviewKey);
@@ -53,22 +77,53 @@ const getUserAnswersIds = (listId: number) => {
 }
 
 const fetchQuestions = async (listId: number) => {
-  try {
-    const { data } = await questionRepository.getQuestionsBySet(listId);
-    if (data) {
-      questions.value = data;
+  const activityId = getRouteId(route.query.activity_id);
+  if (route.query.activity_id !== undefined) {
+    if (!activityId) {
+      error.value = 'Identificador de atividade inválido.';
+      return;
     }
-  } catch (error) {
-    console.error("Erro ao buscar questões:", error);
+    const classroomId = getRouteId(route.query.classroom_id);
+    if (!classroomId) {
+      error.value = 'Identificador de turma inválido.';
+      return;
+    }
+
+    const result = await classroomActivityRepository.getActivities(classroomId);
+    if (result.error) {
+      error.value = result.error;
+      return;
+    }
+    const activity = result.data?.find((item) => item.id === activityId);
+    if (!activity || activity.question_set_id !== listId) {
+      error.value = 'Atividade não encontrada para esta lista.';
+      return;
+    }
+    questions.value = [...activity.questions]
+      .sort((a, b) => a.position - b.position)
+      .map(mapActivityQuestion);
+    return;
+  }
+
+  try {
+    const result = await questionRepository.getQuestionsBySet(listId);
+    if (result.error) {
+      error.value = result.error;
+    } else if (result.data) {
+      questions.value = result.data;
+    } else {
+      error.value = 'Não foi possível carregar as questões.';
+    }
+  } catch (err) {
+    console.error("Erro ao buscar questões:", err);
+    error.value = 'Não foi possível carregar as questões.';
   }
 }
 
 const fetchAnswersDetails = async () => {
   // Pega apenas os IDs válidos (números) das respostas do usuário
   const answersToFetch = Object.values(userAnswersIds.value)
-    .filter((id): id is {letter: string, answerId: number} => {console.log(typeof id?.answerId); return typeof id?.answerId === 'number'});
-
-  console.log(answersToFetch)
+    .filter((answer): answer is {letter: string, answerId: number} => typeof answer?.answerId === 'number');
 
   if (answersToFetch.length === 0) return;
 
@@ -76,23 +131,29 @@ const fetchAnswersDetails = async () => {
 
   try {
     // Busca detalhes das respostas (Texto, se está corresta, etc)
-    const { data } = await questionOptionRepository.getListById(answersIdsToFetch);
+    const result = await questionOptionRepository.getListById(answersIdsToFetch);
 
-    if (data) {
+    if (result.error) {
+      error.value = result.error;
+      return;
+    }
+    if (result.data) {
       // Transforma array em objeto para acesso rápido: { [questionId]: QuestionOption }
       const map: Record<number, QuestionOption> = {};
-      data.forEach(option => {
+      result.data.forEach(option => {
         // Map by question_id to get quick access
         map[option.question_id] = option;
       });
       answersMap.value = map;
     }
-  } catch (error) {
-    console.error("Erro ao buscar detalhes das respostas:", error);
+  } catch (err) {
+    console.error("Erro ao buscar detalhes das respostas:", err);
+    error.value = 'Não foi possível carregar os detalhes das respostas.';
   }
 }
 
 const submitAnswers = async (listId: number) => {
+  const activityId = getRouteId(route.query.activity_id);
   try {
     const answers = Object.entries(userAnswersIds.value)
       .filter(([, answer]) => answer !== null)
@@ -102,31 +163,42 @@ const submitAnswers = async (listId: number) => {
       }));
 
     // Pegamos o "data" que retorna da API
-    const { data, error } = await submissionRepository.createSubmission({
-      question_set_id: listId,
-      answers: answers,
-    });
+    const result = await submissionRepository.createSubmission(
+      activityId
+        ? { activity_id: activityId, answers }
+        : { question_set_id: listId, answers },
+    );
 
-    if (error) {
-      console.error('Erro ao enviar submissão:', error);
-    } else {
-      console.log('Submissão enviada com sucesso!');
-      // NOVO: Salva o ID da submissão vinculado ao ID da lista
-      if (data && data.id) {
-        localStorage.setItem(`last-submission-${listId}`, String(data.id));
-      }
+    if (result.error) {
+      error.value =
+        result.status === 409
+          ? 'Você já enviou uma submissão para esta atividade.'
+          : result.error;
+    } else if (result.data) {
+      const key = activityId
+        ? `activity-submission-${activityId}`
+        : `last-submission-${listId}`;
+      localStorage.setItem(key, String(result.data.id));
     }
   } catch (err) {
     console.error('Erro ao processar submissão:', err);
+    error.value = err instanceof Error ? err.message : String(err);
   }
 }
 
 onMounted(async () => {
   const listId = Number(route.params.id);
+  const activityId = getRouteId(route.query.activity_id);
 
-  getUserAnswersIds(listId);
+  if (route.query.activity_id !== undefined && !activityId) {
+    error.value = 'Identificador de atividade inválido.';
+    return;
+  }
+  getUserAnswersIds(listId, activityId);
   await fetchQuestions(listId);
+  if (error.value) return;
   await fetchAnswersDetails();
+  if (error.value) return;
   
   // Enviar submissão após buscar todos os detalhes
   await submitAnswers(listId);
@@ -137,6 +209,7 @@ onMounted(async () => {
   <main class="page-gutter flex py-16 min-h-screen gap-8">
     <div class="flex flex-col gap-8 flex-1">
       <h1 class="text-3xl text-black">Seu Gabarito</h1>
+      <p v-if="error" class="text-red-700" role="alert">{{ error }}</p>
       <ul class="text-lg flex flex-col gap-8">
         <li
           class="text-black h-min"
@@ -196,5 +269,12 @@ onMounted(async () => {
         </li>
       </ul>
     </div>
+    <RouterLink
+      v-if="getRouteId(route.query.classroom_id)"
+      class="self-start rounded-lg border border-[#1D3F69] px-4 py-2 text-[#1D3F69]"
+      :to="`/classrooms/${getRouteId(route.query.classroom_id)}`"
+    >
+      Voltar à turma
+    </RouterLink>
   </main>
 </template>

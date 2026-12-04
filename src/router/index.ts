@@ -94,11 +94,6 @@ const router = createRouter({
       component: () => import('../views/AcceptClassroomInvitationView.vue'),
     },
     {
-      path: '/classrooms/:classroomId/activities/:activityId/answer',
-      name: 'classroom-activity-answer',
-      component: () => import('../views/ActivityAnswerView.vue'),
-    },
-    {
       path: '/submissions/:id',
       name: 'submission-detail',
       component: () => import('../views/SubmissionDetailView.vue'),
