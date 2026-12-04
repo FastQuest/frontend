@@ -78,6 +78,22 @@ const router = createRouter({
       component: () => import('../views/UserProfile.vue'),
     },
     {
+      path: '/classrooms',
+      name: 'classrooms',
+      component: () => import('../views/ClassroomsView.vue'),
+    },
+    {
+      path: '/classrooms/:id',
+      name: 'classroom-detail',
+      component: () => import('../views/ClassroomDetailView.vue'),
+      props: true,
+    },
+    {
+      path: '/classroom-invitations/accept',
+      name: 'accept-classroom-invitation',
+      component: () => import('../views/AcceptClassroomInvitationView.vue'),
+    },
+    {
       path: '/:pathMatch(.*)*',
       name: 'NotFound',
       component: () => import('../views/NotFoundView.vue'),

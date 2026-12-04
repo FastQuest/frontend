@@ -30,6 +30,21 @@ export const endpoints = {
         base: 'submissions',
         byId: (id: number | string) => `submissions/${id}`,
     },
+    classrooms: {
+        base: 'classrooms',
+        byId: (id: number | string) => `classrooms/${id}`,
+        status: (id: number | string) => `classrooms/${id}/status`,
+        participants: (id: number | string) => `classrooms/${id}/participants`,
+        collaborators: (id: number | string) => `classrooms/${id}/collaborators`,
+        collaboratorByUser: (id: number | string, userId: number | string) =>
+            `classrooms/${id}/collaborators/${userId}`,
+        invitations: (id: number | string) => `classrooms/${id}/invitations`,
+        invitationById: (id: number | string, invitationId: number | string) =>
+            `classrooms/${id}/invitations/${invitationId}`,
+    },
+    classroomInvitations: {
+        accept: (id: number | string) => `classroom-invitations/${id}/accept`,
+    },
     ai: {
         genQuestionSet: 'ai/gen-questionset',
     }

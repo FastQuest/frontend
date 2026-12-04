@@ -62,6 +62,7 @@
           <li class="hover:cursor-pointer"><router-link class="p-2" to="/">Home</router-link></li>
           <li class="hover:cursor-pointer"><router-link class="p-2" to="/questions">Questões</router-link></li>
           <li class="hover:cursor-pointer"><router-link class="p-2" to="/lists">Pastas</router-link></li>
+          <li class="hover:cursor-pointer"><router-link class="p-2" to="/classrooms">Turmas</router-link></li>
           <li class="hover:cursor-pointer"><router-link class="p-2" to="/create">Criar</router-link></li>
           
           <li class="hover:cursor-pointer ml-4 relative" data-user-menu>
