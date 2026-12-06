@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import QuestionsNav from "@/components/questions/QuestionsNav.vue";
 import QuestionSetGrade from "@/components/questionset/QuestionSetGrade.vue";
 import TheCard from "@/components/ui/TheCard.vue";
 import { useAuthStore } from "@/stores/authStore";
 import type { Classroom, ClassroomActivity } from "@/models/Classroom";
+import type { Pagination } from "@/models/Pagination";
 import { classroomActivityRepository } from "@/repositories/classroomActivityRepository";
 import { classroomRepository } from "@/repositories/classroomRepository";
+import { submissionRepository } from "@/repositories/submissionRepository";
 
+const QUESTIONS_PER_PAGE = 10;
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
@@ -16,6 +20,21 @@ const activity = ref<ClassroomActivity | null>(null);
 const hasSubmitted = ref(false);
 const isLoading = ref(true);
 const error = ref("");
+const pagination = ref<Pagination>({
+  current_page: 1,
+  last_page: 1,
+  per_page: QUESTIONS_PER_PAGE,
+  total: 0,
+});
+const visibleQuestions = computed(() => {
+  const start = (pagination.value.current_page - 1) * pagination.value.per_page;
+  return activity.value?.questions.slice(start, start + pagination.value.per_page) ?? [];
+});
+
+function parsePage(value: unknown): number {
+  const page = Number(Array.isArray(value) ? value[0] : value);
+  return Number.isInteger(page) && page > 0 ? page : 1;
+}
 
 function isAdmin() {
   return (
@@ -100,12 +119,37 @@ async function loadActivity() {
     return;
   }
 
+  const submissionResult = await submissionRepository.getActivitySubmission(
+    currentActivity.question_set_id,
+    currentActivity.id,
+  );
+  if (submissionResult.error) {
+    error.value = submissionResult.error;
+    isLoading.value = false;
+    return;
+  }
+
+  const total = currentActivity.questions.length;
+  const lastPage = Math.max(1, Math.ceil(total / QUESTIONS_PER_PAGE));
+  pagination.value = {
+    current_page: Math.min(parsePage(route.query.page), lastPage),
+    last_page: lastPage,
+    per_page: QUESTIONS_PER_PAGE,
+    total,
+  };
   classroom.value = currentClassroom;
   activity.value = currentActivity;
-  hasSubmitted.value = Boolean(
-    localStorage.getItem(`activity-submission-${currentActivity.id}`) ||
-      localStorage.getItem(`activity-result-${currentActivity.id}`),
-  );
+  hasSubmitted.value = submissionResult.data !== null;
+  if (submissionResult.data) {
+    localStorage.setItem(
+      `activity-submission-${currentActivity.id}`,
+      String(submissionResult.data.id),
+    );
+  } else {
+    localStorage.removeItem(`activity-submission-${currentActivity.id}`);
+    localStorage.removeItem(`activity-result-${currentActivity.id}`);
+    localStorage.removeItem(`activity-review-${currentActivity.id}`);
+  }
   isLoading.value = false;
 }
 
@@ -127,6 +171,10 @@ watch(
   () => [route.params.classroomId, route.params.activityId],
   loadActivity,
 );
+watch(() => route.query.page, (page) => {
+  const currentPage = Math.min(parsePage(page), pagination.value.last_page);
+  pagination.value = { ...pagination.value, current_page: currentPage };
+});
 </script>
 
 <template>
@@ -159,16 +207,20 @@ watch(
       <section class="w-full rounded-2xl shadow-2xl/30 bg-[#FAFAFA] p-10">
         <ul class="text-lg flex flex-col gap-8">
           <li
-            v-for="(question, i) in activity.questions"
+            v-for="(question, i) in visibleQuestions"
             :key="question.id"
             class="flex flex-col justify-around bg-white text-black gap-4 p-6 rounded-xl shadow-lg/10 h-min"
           >
-            <h2 class="text-xl leading-snug">Questão {{ i + 1 }}</h2>
+            <h2 class="text-xl leading-snug">Questão {{ (pagination.current_page - 1) * pagination.per_page + i + 1 }}</h2>
             <span class="w-full h-[1px] block bg-[#D9D9D9] rounded"></span>
             <p class="font-light text-lg leading-6">{{ question.statement }}</p>
           </li>
         </ul>
       </section>
+      <QuestionsNav
+        v-if="pagination.last_page > 1"
+        :pagination="pagination"
+      />
       <button
         v-if="activity.status === 'active' || hasSubmitted"
         @click="answerActivity"

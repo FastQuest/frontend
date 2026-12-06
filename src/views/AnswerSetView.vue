@@ -8,6 +8,7 @@ import TheAnswers from '@/components/layout/TheAnswers.vue';
 import TheTimer from '@/components/ui/TheTimer.vue';
 import { questionRepository } from '@/repositories/questionRepository';
 import { questionSetRepository } from '@/repositories/questionSetRepository';
+import { submissionRepository } from '@/repositories/submissionRepository';
 import type { Pagination } from '@/models/Pagination';
 import AppPagNav from '@/components/layout/AppPagNav.vue';
 import { usePopUp } from '@/composables/popup';
@@ -241,16 +242,42 @@ const initComponent = async () => {
     return;
   }
 
-  if (isActivityMode.value && localStorage.getItem(submissionStorageKey.value)) {
-    await router.replace({
-      name: 'checkanswer',
-      params: { id: route.params.id },
-      query: {
-        classroom_id: String(classroomId.value),
-        activity_id: String(activityId.value),
-      },
-    });
-    return;
+  if (isActivityMode.value) {
+    const currentActivityId = activityId.value;
+    if (!currentActivityId) {
+      error.value = 'Identificador de atividade inválido.';
+      isLoading.value = false;
+      return;
+    }
+
+    const submissionResult = await submissionRepository.getActivitySubmission(
+      listId,
+      currentActivityId,
+    );
+    if (submissionResult.error) {
+      error.value = submissionResult.error;
+      isLoading.value = false;
+      return;
+    }
+    if (submissionResult.data) {
+      localStorage.setItem(
+        submissionStorageKey.value,
+        String(submissionResult.data.id),
+      );
+      await router.replace({
+        name: 'checkanswer',
+        params: { id: route.params.id },
+        query: {
+          classroom_id: String(classroomId.value),
+          activity_id: String(currentActivityId),
+        },
+      });
+      return;
+    }
+
+    localStorage.removeItem(submissionStorageKey.value);
+    localStorage.removeItem(`activity-result-${currentActivityId}`);
+    localStorage.removeItem(`activity-review-${currentActivityId}`);
   }
 
   await fetchList(listId);

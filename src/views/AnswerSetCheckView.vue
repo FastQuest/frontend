@@ -154,14 +154,6 @@ const fetchAnswersDetails = async () => {
 
 const submitAnswers = async (listId: number) => {
   const activityId = getRouteId(route.query.activity_id);
-  if (
-    activityId &&
-    (localStorage.getItem(`activity-submission-${activityId}`) ||
-      localStorage.getItem(`activity-result-${activityId}`))
-  ) {
-    return;
-  }
-
   try {
     const answers = Object.entries(userAnswersIds.value)
       .filter(([, answer]) => answer !== null)
@@ -178,6 +170,11 @@ const submitAnswers = async (listId: number) => {
     );
 
     if (result.error) {
+      if (result.status === 409 && activityId) {
+        error.value = '';
+        const restored = await restoreExistingActivitySubmission(activityId, listId);
+        if (restored) return;
+      }
       error.value =
         result.status === 409
           ? 'Você já enviou uma submissão para esta atividade.'
@@ -203,6 +200,77 @@ const submitAnswers = async (listId: number) => {
   }
 }
 
+const restoreExistingActivitySubmission = async (
+  activityId: number,
+  questionSetId: number,
+): Promise<boolean> => {
+  const submissionResult = await submissionRepository.getActivitySubmission(
+    questionSetId,
+    activityId,
+  );
+  if (submissionResult.error) {
+    error.value = submissionResult.error;
+    return true;
+  }
+  if (!submissionResult.data) {
+    localStorage.removeItem(`activity-submission-${activityId}`);
+    localStorage.removeItem(`activity-result-${activityId}`);
+    localStorage.removeItem(`activity-review-${activityId}`);
+    return false;
+  }
+
+  const detailsResult = await submissionRepository.getSubmissionById(
+    submissionResult.data.id,
+    'answers',
+  );
+  if (detailsResult.error || !detailsResult.data?.answers) {
+    error.value =
+      detailsResult.error ?? 'Não foi possível carregar as respostas da submissão.';
+    return true;
+  }
+
+  const answersByQuestion = new Map(
+    detailsResult.data.answers.map((answer) => [answer.question_id, answer]),
+  );
+  const restoredAnswers: Record<number, { letter: string; answerId: number } | null> = {};
+  questions.value.forEach((question) => {
+    const answer = answersByQuestion.get(question.id);
+    if (!answer) {
+      restoredAnswers[question.id] = null;
+      return;
+    }
+
+    const optionIndex =
+      question.question_options?.findIndex((option) => option.id === answer.option_id) ?? -1;
+    restoredAnswers[question.id] = {
+      letter: optionIndex >= 0 ? String.fromCharCode(65 + optionIndex) : '',
+      answerId: answer.option_id,
+    };
+  });
+
+  userAnswersIds.value = restoredAnswers;
+  pagination.value = {
+    ...pagination.value,
+    current_page: 1,
+    last_page: Math.max(1, Math.ceil(questions.value.length / pagination.value.per_page)),
+    total: questions.value.length,
+  };
+  localStorage.setItem(`activity-submission-${activityId}`, String(detailsResult.data.id));
+  localStorage.setItem(`activity-review-${activityId}`, JSON.stringify(restoredAnswers));
+
+  await fetchAnswersDetails();
+  if (error.value) return true;
+
+  localStorage.setItem(
+    `activity-result-${activityId}`,
+    JSON.stringify({
+      hits: Object.values(answersMap.value).filter((option) => option.is_correct).length,
+      total: questions.value.length,
+    }),
+  );
+  return true;
+};
+
 onMounted(async () => {
   const listId = Number(route.params.id);
   const activityId = getRouteId(route.query.activity_id);
@@ -211,9 +279,15 @@ onMounted(async () => {
     error.value = 'Identificador de atividade inválido.';
     return;
   }
-  getUserAnswersIds(listId, activityId);
   await fetchQuestions(listId);
   if (error.value) return;
+
+  if (activityId) {
+    const restored = await restoreExistingActivitySubmission(activityId, listId);
+    if (restored) return;
+  }
+
+  getUserAnswersIds(listId, activityId);
   await fetchAnswersDetails();
   if (error.value) return;
   

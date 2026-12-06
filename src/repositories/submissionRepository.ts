@@ -88,6 +88,30 @@ export const submissionRepository = {
     return { data: result.data };
   },
 
+  async getActivitySubmission(
+    questionSetId: number,
+    activityId: number,
+  ): Promise<RepositoryResult<Submission | null>> {
+    let page = 1;
+
+    while (true) {
+      const result = await this.getSubmissions(questionSetId, page, 100);
+      if (result.error || !result.data) {
+        return failure<Submission | null>(result);
+      }
+
+      const submission = result.data.data.find(
+        (item) => item.activity_id === activityId,
+      );
+      if (submission) return { data: submission };
+      if (page >= result.data.pagination.last_page || result.data.data.length === 0) {
+        return { data: null };
+      }
+
+      page += 1;
+    }
+  },
+
   async getClassroomSubmissions(
     classroomId: number,
     filters: SubmissionFilters = {},

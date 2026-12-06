@@ -10,52 +10,12 @@ const props = defineProps<{
   activityId?: number;
 }>()
 
-interface GradeSummary {
-  hits: number;
-  total: number;
-}
-
-function isGradeSummary(value: unknown): value is GradeSummary {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'hits' in value &&
-    typeof value.hits === 'number' &&
-    'total' in value &&
-    typeof value.total === 'number'
-  );
-}
-
-function getActivityReview(value: unknown) {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return null;
-  }
-
-  const entries = Object.entries(value);
-  const answers = entries.flatMap(([questionId, answer]) => {
-    if (
-      !Number.isInteger(Number(questionId)) ||
-      typeof answer !== 'object' ||
-      answer === null ||
-      !('answerId' in answer) ||
-      typeof answer.answerId !== 'number'
-    ) {
-      return [];
-    }
-
-    return [{ optionId: answer.answerId }];
-  });
-
-  return { answers, total: entries.length };
-}
-
 const lastSubmission = ref<Submission | null>(null);
 const submissionOptions = ref<Record<number, QuestionOption>>({});
-const cachedGrade = ref<GradeSummary | null>(null);
 const isLoading = ref(true);
+const loadError = ref('');
 
 const grade = computed(() => {
-  if (cachedGrade.value) return cachedGrade.value;
   if (!lastSubmission.value || !lastSubmission.value.answers) return null;
   
   const answers = lastSubmission.value.answers;
@@ -79,59 +39,53 @@ async function loadSubmission() {
   isLoading.value = true;
   lastSubmission.value = null;
   submissionOptions.value = {};
-  cachedGrade.value = null;
+  loadError.value = '';
 
   try {
-    if (props.activityId) {
-      const savedGrade = localStorage.getItem(`activity-result-${props.activityId}`);
-      if (savedGrade) {
-        try {
-          const parsed: unknown = JSON.parse(savedGrade);
-          if (isGradeSummary(parsed)) {
-            cachedGrade.value = parsed;
-            return;
-          }
-          localStorage.removeItem(`activity-result-${props.activityId}`);
-        } catch {
-          localStorage.removeItem(`activity-result-${props.activityId}`);
-        }
-      }
-    }
+    let submissionData: Submission | null = null;
 
     if (props.activityId) {
-      const savedReview = localStorage.getItem(`activity-review-${props.activityId}`);
-      if (savedReview) {
-        const review = getActivityReview(JSON.parse(savedReview));
-        if (review && review.answers.length > 0) {
-          const { data: options } = await questionOptionRepository.getListById(
-            review.answers.map((answer) => answer.optionId),
-          );
-          if (options) {
-            const correctOptionIds = new Set(
-              options.filter((option) => option.is_correct).map((option) => option.id),
-            );
-            cachedGrade.value = {
-              hits: review.answers.filter((answer) => correctOptionIds.has(answer.optionId)).length,
-              total: review.total,
-            };
-            return;
-          }
-        }
+      const submissionResult = await submissionRepository.getActivitySubmission(
+        props.questionSetId,
+        props.activityId,
+      );
+      if (submissionResult.error) {
+        loadError.value = submissionResult.error;
+        return;
       }
-    }
+      if (!submissionResult.data) {
+        localStorage.removeItem(`activity-submission-${props.activityId}`);
+        localStorage.removeItem(`activity-result-${props.activityId}`);
+        localStorage.removeItem(`activity-review-${props.activityId}`);
+        return;
+      }
 
-    const storageKey = props.activityId
-      ? `activity-submission-${props.activityId}`
-      : `last-submission-${props.questionSetId}`;
-    const savedId = localStorage.getItem(storageKey);
-    let submissionData = null;
+      const detailsResult = await submissionRepository.getSubmissionById(
+        submissionResult.data.id,
+        'answers',
+      );
+      if (detailsResult.error || !detailsResult.data) {
+        loadError.value = detailsResult.error ?? 'Não foi possível carregar a submissão.';
+        return;
+      }
+      submissionData = detailsResult.data;
+      localStorage.setItem(
+        `activity-submission-${props.activityId}`,
+        String(submissionData.id),
+      );
+    } else {
+      const savedId = localStorage.getItem(`last-submission-${props.questionSetId}`);
 
-    if (savedId) {
-      const { data } = await submissionRepository.getSubmissionById(Number(savedId), 'answers');
-      submissionData = data;
-    } else if (!props.activityId) {
-      const { data } = await submissionRepository.getLastSubmission(props.questionSetId);
-      submissionData = data;
+      if (savedId) {
+        const detailsResult = await submissionRepository.getSubmissionById(
+          Number(savedId),
+          'answers',
+        );
+        submissionData = detailsResult.data ?? null;
+      } else {
+        const result = await submissionRepository.getLastSubmission(props.questionSetId);
+        submissionData = result.data ?? null;
+      }
     }
 
     if (submissionData && submissionData.answers) {
@@ -140,18 +94,20 @@ async function loadSubmission() {
       const optionIds = submissionData.answers.map((answer) => answer.option_id);
       
       if (optionIds.length > 0) {
-        const { data: options } = await questionOptionRepository.getListById(optionIds);
-        if (options) {
-          const map: Record<number, QuestionOption> = {};
-          options.forEach((option) => {
-            map[option.id] = option;
-          });
-          submissionOptions.value = map;
+        const optionsResult = await questionOptionRepository.getListById(optionIds);
+        if (optionsResult.error || !optionsResult.data) {
+          loadError.value = optionsResult.error ?? 'Não foi possível carregar as opções respondidas.';
+          return;
         }
+        const map: Record<number, QuestionOption> = {};
+        optionsResult.data.forEach((option) => {
+          map[option.id] = option;
+        });
+        submissionOptions.value = map;
       }
     }
   } catch (err) {
-    console.error('Erro ao buscar última submissão:', err);
+    loadError.value = err instanceof Error ? err.message : String(err);
   } finally {
     isLoading.value = false;
   }
@@ -173,6 +129,7 @@ watch(
         <img v-else class="h-8" src="/public/imgs/lock.svg" alt="">
       </span>
     </div>
+    <p v-if="loadError" class="text-sm text-red-700" role="alert">{{ loadError }}</p>
     <p v-if="grade && !isLoading" class="font-light">Veja um resumo do seu desempenho e explore os detalhes de cada questão para entender melhor seus acertos e pontos a melhorar. </p>
     <p v-else class="font-light">Aqui vai aparecer um resumo do seu desempenho e onde você poderá explorar os detalhes de cada questão para entender melhor seus acertos e pontos a melhorar.</p>
   </TheCard>
