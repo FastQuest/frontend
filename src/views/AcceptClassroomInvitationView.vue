@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { RouterLink, useRouter } from "vue-router";
+import BaseButton from "@/components/ui/BaseButton.vue";
 import { classroomRepository } from "@/repositories/classroomRepository";
 
 const router = useRouter();
@@ -50,13 +51,14 @@ async function acceptInvitation() {
           required
           type="number"
         />
-        <button
-          class="rounded-lg bg-[#1D3F69] px-5 py-3 text-white disabled:opacity-60"
+        <BaseButton
+          class="rounded-lg px-5 py-3 hover:bg-[#173456] disabled:opacity-60"
+          variant="secondary"
           :disabled="isSubmitting"
           type="submit"
         >
           {{ isSubmitting ? "Aceitando..." : "Aceitar" }}
-        </button>
+        </BaseButton>
       </form>
       <p v-if="error" class="mt-4 text-red-700" role="alert">{{ error }}</p>
     </section>

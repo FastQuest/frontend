@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { RouterLink } from "vue-router";
+import BaseButton from "@/components/ui/BaseButton.vue";
 import { useAuthStore } from "@/stores/authStore";
 import type { Classroom } from "@/models/Classroom";
 import { classroomActivityRepository } from "@/repositories/classroomActivityRepository";
@@ -135,11 +136,21 @@ onMounted(loadClassrooms);
 </script>
 
 <template>
-  <main class="min-h-screen bg-[#F8F5EF] px-[var(--page-gutter)] py-10 text-[#142744] md:py-14">
+  <main class="page-gutter w-full min-h-screen py-16 gap-16 relative overflow-hidden text-black">
+    <div class="absolute inset-0 -z-10 flex flex-col">
+      <img
+        class="block w-full h-auto shrink-0 mt-5"
+        width="1920" height="793"
+        src="/public/imgs/classroom/bg.svg"
+        alt=""
+      >
+      <span class="block grow bg-[#540D1B] -mt-px"></span>
+    </div>
     <header class="mb-9 flex flex-wrap items-center justify-between gap-5">
       <h1 class="classroom-serif text-4xl tracking-tight md:text-5xl">Minhas turmas</h1>
-      <button
-        class="inline-flex items-center gap-3 rounded-2xl bg-[#1D3F69] px-5 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-[#173456] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D3F69]"
+      <BaseButton
+        class="inline-flex items-center gap-3 rounded-2xl bg-black px-5 py-3 text-base font-semibold text-white shadow-sm transition hover:bg-[#173456] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D3F69]"
+        variant="primary"
         type="button"
         @click="isCreateDialogOpen = true"
       >
@@ -147,7 +158,7 @@ onMounted(loadClassrooms);
           <path d="M12 5v14M5 12h14" stroke="currentColor" stroke-linecap="round" stroke-width="2" />
         </svg>
         Nova turma
-      </button>
+      </BaseButton>
     </header>
 
     <p v-if="error && !isCreateDialogOpen" class="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-red-800" role="alert">
@@ -160,24 +171,25 @@ onMounted(loadClassrooms);
 
     <section
       v-else-if="classroomCards.length === 0 && !error"
-      class="rounded-3xl border border-dashed border-[#D8CEBF] bg-[#FFFEFC] px-6 py-16 text-center"
+      class="rounded-3xl border border-dashed border-[#D8CEBF] bg-white px-6 py-16 text-center"
     >
       <h2 class="classroom-serif text-2xl">Você ainda não participa de nenhuma turma</h2>
       <p class="mt-2 text-[#52657D]">Crie uma turma para começar a organizar suas atividades.</p>
-      <button
-        class="mt-6 rounded-xl bg-[#1D3F69] px-5 py-3 font-semibold text-white transition hover:bg-[#173456]"
+      <BaseButton
+        class="mt-6 rounded-xl px-5 py-3 font-semibold"
+        variant="secondary"
         type="button"
         @click="isCreateDialogOpen = true"
       >
         Criar minha primeira turma
-      </button>
+      </BaseButton>
     </section>
 
     <ul v-else class="grid grid-cols-1 gap-5 lg:grid-cols-2 xl:grid-cols-3">
       <li v-for="card in classroomCards" :key="card.classroom.id">
         <RouterLink
           :to="`/classrooms/${card.classroom.id}`"
-          class="group flex h-full min-h-60 flex-col rounded-[20px] border border-[#E3DACE] bg-[#FFFEFC] p-6 shadow-[0_3px_8px_rgba(27,39,55,0.06)] transition duration-200 hover:-translate-y-0.5 hover:border-[#C8BBA8] hover:shadow-[0_8px_20px_rgba(27,39,55,0.09)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D3F69]"
+          class="group flex h-full min-h-60 flex-col rounded-[20px] border border-[#E3DACE] bg-white p-6 shadow-[0_3px_8px_rgba(27,39,55,0.06)] transition duration-200 hover:-translate-y-0.5 hover:border-[#C8BBA8] hover:shadow-[0_8px_20px_rgba(27,39,55,0.09)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D3F69]"
         >
           <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             <span
@@ -195,7 +207,8 @@ onMounted(loadClassrooms);
                 <rect height="8" rx="1.5" stroke="currentColor" stroke-width="1.5" width="12" x="4" y="9" />
                 <path d="M6.5 9V6.5a3.5 3.5 0 0 1 7 0V9" stroke="currentColor" stroke-width="1.5" />
               </svg>
-              Privada · {{ card.classroom.status === "active" ? "Ativa" : "Encerrada" }}
+              {{ card.classroom.is_private ? "Privada" : "Pública" }} ·
+              {{ card.classroom.status === "active" ? "Ativa" : "Encerrada" }}
             </span>
           </div>
 
@@ -246,7 +259,7 @@ onMounted(loadClassrooms);
       <section
         aria-labelledby="create-classroom-title"
         aria-modal="true"
-        class="w-full max-w-lg rounded-3xl border border-[#E3DACE] bg-[#FFFEFC] p-6 shadow-2xl md:p-8"
+        class="w-full max-w-lg rounded-3xl border border-[#E3DACE] bg-white p-6 shadow-2xl md:p-8"
         role="dialog"
       >
         <div class="mb-6 flex items-start justify-between gap-4">
@@ -254,16 +267,17 @@ onMounted(loadClassrooms);
             <h2 id="create-classroom-title" class="classroom-serif text-3xl">Nova turma</h2>
             <p class="mt-2 text-[#52657D]">Dê um nome para sua nova turma.</p>
           </div>
-          <button
+          <BaseButton
             aria-label="Fechar"
-            class="rounded-full p-2 text-[#52657D] transition hover:bg-[#F0ECE5]"
+            class="rounded-full p-2 text-[#52657D] hover:bg-[#F0ECE5]"
+            variant="ghost"
             type="button"
             @click="isCreateDialogOpen = false"
           >
             <svg aria-hidden="true" class="h-5 w-5" fill="none" viewBox="0 0 20 20">
               <path d="m5 5 10 10M15 5 5 15" stroke="currentColor" stroke-linecap="round" stroke-width="1.8" />
             </svg>
-          </button>
+          </BaseButton>
         </div>
 
         <form class="flex flex-col gap-5" @submit.prevent="createClassroom">
@@ -281,20 +295,22 @@ onMounted(loadClassrooms);
           </label>
           <p v-if="error" class="text-sm text-red-700" role="alert">{{ error }}</p>
           <div class="flex justify-end gap-3">
-            <button
-              class="rounded-xl border border-[#D8CEBF] px-4 py-3 text-[#52657D] transition hover:bg-[#F0ECE5]"
+            <BaseButton
+              class="rounded-xl border-[#D8CEBF] px-4 py-3 text-[#52657D] hover:bg-[#F0ECE5]"
+              variant="outline"
               type="button"
               @click="isCreateDialogOpen = false"
             >
               Cancelar
-            </button>
-            <button
-              class="rounded-xl bg-[#1D3F69] px-5 py-3 font-semibold text-white transition hover:bg-[#173456] disabled:cursor-not-allowed disabled:opacity-60"
+            </BaseButton>
+            <BaseButton
+              class="rounded-xl px-5 py-3 font-semibold hover:bg-[#173456] disabled:cursor-not-allowed disabled:opacity-60"
+              variant="secondary"
               :disabled="isCreating || !name.trim()"
               type="submit"
             >
               {{ isCreating ? "Criando..." : "Criar turma" }}
-            </button>
+            </BaseButton>
           </div>
         </form>
       </section>
@@ -302,8 +318,3 @@ onMounted(loadClassrooms);
   </main>
 </template>
 
-<style scoped>
-.classroom-serif {
-  font-family: Georgia, "Times New Roman", serif;
-}
-</style>

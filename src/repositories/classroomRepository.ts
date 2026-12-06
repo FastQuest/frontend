@@ -56,12 +56,24 @@ export const classroomRepository = {
     id: number,
   ): Promise<RepositoryResult<ClassroomParticipant[]>> {
     const result = await ApiClient.get<ClassroomParticipant[]>(
-      endpoints.classrooms.participants(id),
+      `${endpoints.classrooms.participants(id)}?include=name,email`,
       undefined,
       true,
     );
     if (result.error || !result.data) return failure<ClassroomParticipant[]>(result);
     return { data: result.data };
+  },
+
+  async removeParticipant(
+    id: number,
+    userId: number,
+  ): Promise<RepositoryResult<void>> {
+    const result = await ApiClient.delete<void>(
+      endpoints.classrooms.participantByUser(id, userId),
+      true,
+    );
+    if (result.error) return failure<void>(result);
+    return { status: result.status };
   },
 
   async addParticipant(

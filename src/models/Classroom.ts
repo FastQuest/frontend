@@ -5,13 +5,17 @@ export interface Classroom {
   name: string;
   creator_id: number;
   status: ClassroomStatus;
+  is_private: boolean;
   created_at: string;
 }
+
+export type ClassroomParticipantStatus = "active" | "inactive";
 
 export interface ClassroomParticipant {
   id?: number;
   classroom_id: number;
   user_id: number;
+  status?: ClassroomParticipantStatus;
   created_at?: string;
   name?: string;
   email?: string;

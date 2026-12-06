@@ -95,6 +95,7 @@ export const submissionRepository = {
     const params = new URLSearchParams({
       page: String(filters.page ?? 1),
       perPage: String(filters.perPage ?? 10),
+      include: 'user,name',
     });
     if (filters.activityId !== undefined) {
       params.set('activity_id', String(filters.activityId));
