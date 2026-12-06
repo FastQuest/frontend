@@ -88,6 +88,11 @@ const router = createRouter({
       component: () => import('../views/ClassroomActivityView.vue'),
     },
     {
+      path: '/classrooms/:classroomId/activities/:activityId/results',
+      name: 'classroom-activity-results',
+      component: () => import('../views/ClassroomActivityResultsView.vue'),
+    },
+    {
       path: '/classrooms/:id',
       name: 'classroom-detail',
       component: () => import('../views/ClassroomDetailView.vue'),

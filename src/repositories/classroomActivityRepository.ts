@@ -2,6 +2,7 @@ import { endpoints } from "@/api/endpoints";
 import { ApiClient } from "@/config/api";
 import type {
   ClassroomActivity,
+  ClassroomActivityResults,
   ClassroomActivityStatus,
   CreateActivityRequest,
   RepositoryResult,
@@ -23,6 +24,19 @@ export const classroomActivityRepository = {
       true,
     );
     if (result.error || !result.data) return failure<ClassroomActivity[]>(result);
+    return { data: result.data };
+  },
+
+  async getActivityResults(
+    classroomId: number,
+    activityId: number,
+  ): Promise<RepositoryResult<ClassroomActivityResults>> {
+    const result = await ApiClient.get<ClassroomActivityResults>(
+      endpoints.classrooms.activityResults(classroomId, activityId),
+      undefined,
+      true,
+    );
+    if (result.error || !result.data) return failure<ClassroomActivityResults>(result);
     return { data: result.data };
   },
 

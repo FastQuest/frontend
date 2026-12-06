@@ -25,6 +25,8 @@ export interface Submission {
   user_id: number;
   question_set_id?: number;
   activity_id?: number;
+  correct_count?: number;
+  answers_count?: number;
   answers?: SubmissionAnswer[];
   user?: SubmissionUser;
   created_at: string;

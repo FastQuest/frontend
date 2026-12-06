@@ -195,6 +195,10 @@ watch(() => route.query.page, (page) => {
               <li><b>Turma: </b>{{ classroom.name }}</li>
               <li><b>Versão: </b>{{ activity.version_id }}</li>
               <li><b>Número de questões: </b>{{ activity.questions.length }} questões</li>
+              <li>
+                <b>Prazo: </b>
+                {{ activity.deadline_at ? new Date(activity.deadline_at).toLocaleString("pt-BR") : "Sem prazo definido" }}
+              </li>
             </ul>
             <img class="h-36" src="/public/imgs/list/list_file_1.png" alt="">
           </div>

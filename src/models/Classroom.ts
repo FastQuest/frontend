@@ -58,7 +58,33 @@ export interface ClassroomActivity {
   question_set_id: number;
   title: string;
   status: ClassroomActivityStatus;
+  deadline_at?: string | null;
   questions: ClassroomActivityQuestion[];
+}
+
+export type ClassroomActivityResultStatus = "pending" | "submitted";
+export type ClassroomActivitySubmissionStatus = "on_time" | "late" | "no_deadline";
+
+export interface ClassroomActivityResultSubmission {
+  id: number;
+  status: ClassroomActivitySubmissionStatus;
+  correct_count: number;
+  answers_count: number;
+  submitted_at: string;
+}
+
+export interface ClassroomActivityResultParticipant {
+  user_id: number;
+  name: string;
+  email: string;
+  status: ClassroomActivityResultStatus;
+  submissions: ClassroomActivityResultSubmission[];
+}
+
+export interface ClassroomActivityResults {
+  activity_id: number;
+  deadline_at: string | null;
+  participants: ClassroomActivityResultParticipant[];
 }
 
 export interface CreateClassroomRequest {
@@ -76,6 +102,7 @@ export interface CreateInvitationRequest {
 export interface CreateActivityRequest {
   title: string;
   question_set_id: number;
+  deadline_at?: string;
 }
 
 export interface RepositoryResult<T> {

@@ -60,6 +60,7 @@ const submissionStatsError = ref("");
 const success = ref("");
 const activityTitle = ref("");
 const questionSetId = ref("");
+const activityDeadline = ref("");
 const resultActivityId = ref("");
 const invitationId = ref<number | null>(null);
 const hasManagementAccess = ref(false);
@@ -400,11 +401,25 @@ async function createActivity() {
     return;
   }
 
+  let deadlineAt: string | undefined;
+  if (activityDeadline.value) {
+    const deadline = new Date(activityDeadline.value);
+    if (Number.isNaN(deadline.getTime())) {
+      activityError.value = "Informe um prazo válido.";
+      return;
+    }
+    deadlineAt = deadline.toISOString();
+  }
+
   isSaving.value = true;
   activityError.value = "";
   const result = await classroomActivityRepository.createActivity(
     Number(route.params.id),
-    { title, question_set_id: selectedQuestionSetId },
+    {
+      title,
+      question_set_id: selectedQuestionSetId,
+      ...(deadlineAt ? { deadline_at: deadlineAt } : {}),
+    },
   );
   if (result.error) {
     activityError.value = result.error;
@@ -412,6 +427,7 @@ async function createActivity() {
     activities.value.unshift(result.data);
     activityTitle.value = "";
     questionSetId.value = "";
+    activityDeadline.value = "";
     isActivityFormOpen.value = false;
     await Promise.all([loadActivitySubmissionCounts(), loadSubmissions()]);
   }
@@ -472,7 +488,7 @@ function openActivityForm() {
 function openActivity(activity: ClassroomActivity) {
   if (!classroom.value) return;
   router.push({
-    name: "classroom-activity",
+    name: canManage.value ? "classroom-activity-results" : "classroom-activity",
     params: {
       classroomId: classroom.value.id,
       activityId: activity.id,
@@ -754,7 +770,7 @@ watch(() => route.params.id, loadClassroom);
               Cancelar
             </BaseButton>
           </div>
-          <form class="grid gap-3 md:grid-cols-[1fr_1fr_auto]" @submit.prevent="createActivity">
+          <form class="grid gap-3 md:grid-cols-2 xl:grid-cols-4" @submit.prevent="createActivity">
             <label class="sr-only" for="activity-title">Título da atividade</label>
             <input
               id="activity-title"
@@ -776,6 +792,15 @@ watch(() => route.params.id, loadClassroom);
                 {{ list.name }}
               </option>
             </select>
+            <label class="flex flex-col gap-2 text-sm font-medium" for="activity-deadline">
+              Prazo de entrega <span class="font-normal text-gray-500">(opcional)</span>
+              <input
+                id="activity-deadline"
+                v-model="activityDeadline"
+                class="rounded-lg border border-gray-300 bg-white px-4 py-3 font-normal outline-none focus:ring-2 focus:ring-blue-500"
+                type="datetime-local"
+              />
+            </label>
             <BaseButton
               class="rounded-lg px-5 py-3 disabled:opacity-60"
               variant="secondary"
@@ -818,7 +843,8 @@ watch(() => route.params.id, loadClassroom);
                   </span>
                 </div>
                 <p class="mt-1 text-sm text-gray-500">
-                  {{ activity.questions.length }} questões · sem prazo definido
+                  {{ activity.questions.length }} questões ·
+                  {{ activity.deadline_at ? new Date(activity.deadline_at).toLocaleString("pt-BR") : "Sem prazo definido" }}
                 </p>
                 <template v-if="canManage && getActivitySubmissionCount(activity) !== null">
                   <div class="mt-3 h-2 max-w-md overflow-hidden rounded-full bg-gray-100">
