@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import QuestionSetGrade from '@/components/questionset/QuestionSetGrade.vue';
+import QuestionsNav from '@/components/questions/QuestionsNav.vue';
 import TheCard from '@/components/ui/TheCard.vue';
 import type { List } from '@/models/List';
 import type { Question } from '@/models/Question';
+import type { Pagination } from '@/models/Pagination';
 import { questionRepository } from '@/repositories/questionRepository';
 import { questionSetRepository } from '@/repositories/questionSetRepository';
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 
+const QUESTIONS_PER_PAGE = 10;
 const route = useRoute();
 const router = useRouter();
 const list = ref<List | null>(null);
@@ -18,16 +21,44 @@ const fetchList = async (id: number) => {
 }
 
 const questions = ref<Question[] | null>(null)
+const pagination = ref<Pagination>({
+  current_page: 1,
+  last_page: 1,
+  per_page: QUESTIONS_PER_PAGE,
+  total: 0,
+});
+const visibleQuestions = computed(() => {
+  const start = (pagination.value.current_page - 1) * pagination.value.per_page;
+  return questions.value?.slice(start, start + pagination.value.per_page) ?? [];
+});
+
+const parsePage = (value: unknown) => {
+  const page = Number(Array.isArray(value) ? value[0] : value);
+  return Number.isInteger(page) && page > 0 ? page : 1;
+};
 
 const fetchQuestions = async (id: number) => {
   const { data } = await questionRepository.getQuestionsBySet(id)
   questions.value = data!;
+  const total = questions.value?.length ?? 0;
+  const lastPage = Math.max(1, Math.ceil(total / QUESTIONS_PER_PAGE));
+  pagination.value = {
+    current_page: Math.min(parsePage(route.query.page), lastPage),
+    last_page: lastPage,
+    per_page: QUESTIONS_PER_PAGE,
+    total,
+  };
 }
 
 onMounted(() => {
   fetchList(Number(route.params.id))
   fetchQuestions(Number(route.params.id))
 })
+
+watch(() => route.query.page, (page) => {
+  const currentPage = Math.min(parsePage(page), pagination.value.last_page);
+  pagination.value = { ...pagination.value, current_page: currentPage };
+});
 </script>
 
 <template>
@@ -50,13 +81,17 @@ onMounted(() => {
     </section>
     <section class="w-full rounded-2xl shadow-2xl/30 bg-[#FAFAFA] p-10">
       <ul class="text-lg flex flex-col gap-8">
-            <li v-for="(question, i) in questions" class="flex flex-col justify-around bg-white text-black gap-4 p-6 rounded-xl shadow-lg/10 h-min" :key="i">
-                <h2 class="text-xl leading-snug">Questão {{ i + 1 }}</h2>
+            <li v-for="(question, i) in visibleQuestions" class="flex flex-col justify-around bg-white text-black gap-4 p-6 rounded-xl shadow-lg/10 h-min" :key="question.id">
+                <h2 class="text-xl leading-snug">Questão {{ (pagination.current_page - 1) * pagination.per_page + i + 1 }}</h2>
                 <span class="w-full h-[1px] block bg-[#D9D9D9] rounded"></span>
                 <p class="font-light text-lg leading-6">{{ question.statement }}</p>
             </li>
       </ul>
     </section>
+    <QuestionsNav
+      v-if="pagination.last_page > 1"
+      :pagination="pagination"
+    />
     <button
         @click="() => router.push(`/lists/${list!.id}/answer`)"
         class="fixed right-8 bottom-8 text-white px-10 py-3 text-2xl rounded-lg hover:cursor-pointer bg-black shadow-lg/30"
