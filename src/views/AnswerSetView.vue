@@ -188,7 +188,9 @@ const initializeAnswers = () => {
   } else {
     // Uma submissão concluída indica que as respostas salvas são do uso anterior.
     localStorage.removeItem(storageKey)
-    localStorage.removeItem(submissionKey)
+    if (!isActivityMode.value) {
+      localStorage.removeItem(submissionKey)
+    }
   }
 
   questionIDs.value.forEach((id) => {
@@ -236,6 +238,18 @@ const initComponent = async () => {
   if (isActivityMode.value && (!activityId.value || !classroomId.value)) {
     error.value = 'Identificadores da turma e atividade inválidos.';
     isLoading.value = false;
+    return;
+  }
+
+  if (isActivityMode.value && localStorage.getItem(submissionStorageKey.value)) {
+    await router.replace({
+      name: 'checkanswer',
+      params: { id: route.params.id },
+      query: {
+        classroom_id: String(classroomId.value),
+        activity_id: String(activityId.value),
+      },
+    });
     return;
   }
 

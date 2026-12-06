@@ -154,6 +154,14 @@ const fetchAnswersDetails = async () => {
 
 const submitAnswers = async (listId: number) => {
   const activityId = getRouteId(route.query.activity_id);
+  if (
+    activityId &&
+    (localStorage.getItem(`activity-submission-${activityId}`) ||
+      localStorage.getItem(`activity-result-${activityId}`))
+  ) {
+    return;
+  }
+
   try {
     const answers = Object.entries(userAnswersIds.value)
       .filter(([, answer]) => answer !== null)
@@ -179,6 +187,15 @@ const submitAnswers = async (listId: number) => {
         ? `activity-submission-${activityId}`
         : `last-submission-${listId}`;
       localStorage.setItem(key, String(result.data.id));
+      if (activityId) {
+        const correctAnswers = answers.filter(
+          (answer) => answersMap.value[answer.question_id]?.is_correct,
+        ).length;
+        localStorage.setItem(
+          `activity-result-${activityId}`,
+          JSON.stringify({ hits: correctAnswers, total: questions.value.length }),
+        );
+      }
     }
   } catch (err) {
     console.error('Erro ao processar submissão:', err);
@@ -208,7 +225,16 @@ onMounted(async () => {
 <template>
   <main class="page-gutter flex py-16 min-h-screen gap-8">
     <div class="flex flex-col gap-8 flex-1">
-      <h1 class="text-3xl text-black">Seu Gabarito</h1>
+      <div class="flex justify-between">
+        <h1 class="text-3xl text-black">Seu Gabarito</h1>
+        <RouterLink
+          v-if="getRouteId(route.query.classroom_id)"
+          class="self-start rounded-lg border border-[#1D3F69] px-4 py-2 text-[#1D3F69]"
+          :to="`/classrooms/${getRouteId(route.query.classroom_id)}`"
+        >
+          Voltar à turma
+        </RouterLink>
+      </div>
       <p v-if="error" class="text-red-700" role="alert">{{ error }}</p>
       <ul class="text-lg flex flex-col gap-8">
         <li
@@ -269,12 +295,5 @@ onMounted(async () => {
         </li>
       </ul>
     </div>
-    <RouterLink
-      v-if="getRouteId(route.query.classroom_id)"
-      class="self-start rounded-lg border border-[#1D3F69] px-4 py-2 text-[#1D3F69]"
-      :to="`/classrooms/${getRouteId(route.query.classroom_id)}`"
-    >
-      Voltar à turma
-    </RouterLink>
   </main>
 </template>
