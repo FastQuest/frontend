@@ -8,6 +8,7 @@ import type { QuestionOption } from '@/models/Question';
 const props = defineProps<{
   questionSetId: number;
   activityId?: number;
+  totalQuestions?: number;
 }>()
 
 const lastSubmission = ref<Submission | null>(null);
@@ -31,7 +32,7 @@ const grade = computed(() => {
 
   return {
     hits,
-    total: answers.length
+    total: props.totalQuestions ?? answers.length
   };
 })
 

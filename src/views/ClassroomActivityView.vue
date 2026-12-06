@@ -202,6 +202,7 @@ watch(() => route.query.page, (page) => {
         <QuestionSetGrade
           :question-set-id="activity.question_set_id"
           :activity-id="activity.id"
+          :total-questions="activity.questions.length"
         />
       </section>
       <section class="w-full rounded-2xl shadow-2xl/30 bg-[#FAFAFA] p-10">
